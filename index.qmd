@@ -16,8 +16,10 @@ Two views of that question:
 
 - **Dosing Heatmaps** — the full exploratory grid: every equation × drug × subgroup, as
   heatmaps, plus LOESS sets against several kidney-function contrasts, the carboplatin ±20 %
-  panels (with three definitions of eGFR difference), the manuscript heatmaps, and Table 1 for
-  the Fried frailty cohort.
+  panels (with three definitions of eGFR difference), the manuscript heatmaps, Table 1 for
+  the Fried frailty cohort, a binary **≥ 60 full-dose / < 60 avoid** heatmap for every equation,
+  and the **SENKE** cisplatin cross-tabs — measured-GFR dose band against equation dose band,
+  for every equation on both GFR scales.
 - **[Grant figures](https://tianqi-ouyang.github.io/Grant-/qmd/leyre_grant.html)** — a focused cut for the grant: carboplatin only, plotted
   against the eGFR~cr-cys~ / Cockcroft-Gault discordance index, with the cohort distribution
   and an overdose-threshold breakdown by frailty and cachexia. This page now lives on the

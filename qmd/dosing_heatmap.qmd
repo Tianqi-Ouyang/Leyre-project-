@@ -1140,6 +1140,142 @@ table1_ft <- function(tb) {
   ft <- flextable::fontsize(ft, size = 9, part = "all")
   flextable::set_table_properties(ft, layout = "autofit", width = 1)
 }
+
+# ===== BINARY FULL-DOSE RULE (eGFR >= 60 full dose, < 60 avoid) ============
+# One threshold at 60, applied to every equation and to measured GFR, on both
+# scales. Deliberately NOT added to TIER_DRUGS: build_class_long() feeds the
+# LOESS panels, which factor `drug` against DRUG_IDS, so a sixth rule there
+# would put a stray NA series on every one of those figures. This builds its
+# own long frame with the same column shape, so subgroup_table() and
+# build_ft() work on it unchanged.
+BIN60_CUT  <- 60
+bin60_tier <- function(gfr)
+  dplyr::case_when(is.na(gfr) ~ NA_real_, gfr >= BIN60_CUT ~ 1, TRUE ~ 0)
+
+build_bin60_long <- function(scale = c("index", "nonindex"), data = dat) {
+  scale <- match.arg(scale)
+  base  <- dplyr::select(data, sex, bmi_grp, met_grp, age_grp, sarc_grp)
+  tr    <- bin60_tier(data[[MGFR[[scale]]]])
+  purrr::map_dfr(reg$equation, function(eq) {
+    r  <- reg[reg$equation == eq, ]
+    g  <- data[[if (scale == "index") r$index_col[[1]] else r$nonindex_col[[1]]]]
+    te <- bin60_tier(g)
+    dplyr::bind_cols(base, tibble::tibble(
+      equation = eq, drug = "bin60",
+      cls = dplyr::case_when(is.na(te) | is.na(tr) ~ NA_character_,
+                             te > tr ~ "Overdose",    # eGFR says full, mGFR says avoid
+                             te < tr ~ "Underdose",   # eGFR says avoid, mGFR says full
+                             TRUE    ~ "Concordant")))
+  })
+}
+cl_bin60_index    <- build_bin60_long("index")
+cl_bin60_nonindex <- build_bin60_long("nonindex")
+
+# Both directions for one scale. Call inside a results='asis' chunk.
+emit_bin60 <- function(cl, scale, scale_label) {
+  cat("\n\n## ", scale_label, "\n\n", sep = "")
+  for (dir in c("Overdose", "Underdose")) {
+    ft <- build_ft(cl, "bin60", dir, "cont", extra = TRUE)
+    save_ft_docx(ft, paste0("bin60_", scale, "_", tolower(dir)))
+    cat(flextable::flextable_to_rmd(ft)); cat("\n\n")
+  }
+  cat(sprintf(paste0(
+    "[\U0001F4C4 Overdose Word](../tables/heatmap/bin60_%1$s_overdose.docx) · ",
+    "[\U0001F4C4 Underdose Word](../tables/heatmap/bin60_%1$s_underdose.docx)\n\n"), scale))
+}
+
+# ===== SENKE - cisplatin dosing thresholds, mGFR x eGFR cross-tab ==========
+# Rows = the dose measured GFR prescribes, columns = the dose the equation
+# prescribes, so every off-diagonal cell is a patient the equation would dose
+# differently from the gold standard. Bands are dose_tier(., "cisplatin"),
+# already in this file: full dose >=60, -25% 50 to <60, -50% 40 to <50, avoid
+# <40. The brief gives "full dose for GFR >60" with the next band "50-59";
+# >=60 is used so nothing falls in the gap between 59 and 60, matching every
+# other band table here.
+SENKE_LEVELS <- c(3, 2, 1, 0)                     # descending = most drug first
+SENKE_LABS   <- c("3" = "Full dose\n(≥60)",   "2" = "−25% dose\n(50 to <60)",
+                  "1" = "−50% dose\n(40 to <50)", "0" = "Avoid\n(<40)")
+SENKE_KEYS   <- paste0("t", SENKE_LEVELS)
+# Two ramps, because the two kinds of discordance are not the same mistake.
+SENKE_OVER   <- c("#FFF5F0", "#FCBBA1", "#FB6A4A", "#CB181D")  # equation gives MORE drug
+SENKE_UNDER  <- c("#F7FBFF", "#C6DBEF", "#6BAED6", "#2171B5")  # equation gives LESS drug
+SENKE_DOM    <- 50                                # row-% at which either ramp saturates
+
+senke_tab <- function(eq, scale, data = dat) {
+  r  <- reg[reg$equation == eq, ]
+  g  <- data[[if (scale == "index") r$index_col[[1]] else r$nonindex_col[[1]]]]
+  te <- dose_tier(g, "cisplatin")
+  tr <- dose_tier(data[[MGFR[[scale]]]], "cisplatin")
+  ok <- !is.na(te) & !is.na(tr); te <- te[ok]; tr <- tr[ok]
+  n   <- vapply(SENKE_LEVELS, function(l) sum(tr == l), 0L)
+  cnt <- outer(SENKE_LEVELS, SENKE_LEVELS,
+               Vectorize(function(a, b) sum(tr == a & te == b)))
+  # A matrix is column-major, so dividing by a length-4 vector divides row i
+  # by n[i] -- row percentages, which is what each row should sum to 100 on.
+  pct <- cnt / ifelse(n == 0, NA_integer_, n) * 100
+  disp <- tibble::tibble(mg = unname(SENKE_LABS[as.character(SENKE_LEVELS)]), N = n)
+  for (j in seq_along(SENKE_LEVELS))
+    disp[[SENKE_KEYS[j]]] <- ifelse(is.na(pct[, j]), "—",
+                                    sprintf("%d (%.1f%%)", cnt[, j], pct[, j]))
+  list(disp = disp, pct = pct, n = n, total = length(te),
+       conc  = mean(te == tr) * 100,
+       over  = mean(te >  tr) * 100,
+       under = mean(te <  tr) * 100)
+}
+
+senke_ft <- function(res, title) {
+  blk <- officer::fp_border(color = "black", width = 1.5)
+  ft  <- flextable::flextable(res$disp, col_keys = c("mg", "N", SENKE_KEYS))
+  ft  <- flextable::set_header_labels(ft, values = c(
+    list(mg = "Measured GFR\n(dose prescribed)", N = "N"),
+    stats::setNames(as.list(unname(SENKE_LABS[as.character(SENKE_LEVELS)])), SENKE_KEYS)))
+  ft  <- flextable::add_header_row(ft, top = TRUE,
+           values = c("", "", "Dose prescribed by the equation (eGFR)"),
+           colwidths = c(1, 1, length(SENKE_KEYS)))
+  ft  <- flextable::add_header_row(ft, top = TRUE, values = title,
+                                   colwidths = 2 + length(SENKE_KEYS))
+  for (j in seq_along(SENKE_KEYS)) {
+    fills <- vapply(seq_along(SENKE_LEVELS), function(i) {
+      v <- res$pct[i, j]
+      if (is.na(v)) "#FFFFFF"
+      else if (i == j) "#EDEDED"                       # concordant: neutral
+      else ramp_fill(v, if (j < i) SENKE_OVER else SENKE_UNDER, SENKE_DOM)
+    }, "")
+    ft <- flextable::bg(ft, j = SENKE_KEYS[j], bg = fills, part = "body")
+    dark <- which(!is.na(res$pct[, j]) & res$pct[, j] >= 0.55 * SENKE_DOM &
+                  seq_along(SENKE_LEVELS) != j)
+    if (length(dark))
+      ft <- flextable::color(ft, i = dark, j = SENKE_KEYS[j], color = "white", part = "body")
+  }
+  ft <- flextable::bold(ft, j = "mg", part = "body")
+  ft <- flextable::align(ft, j = c("N", SENKE_KEYS), align = "center", part = "all")
+  ft <- flextable::align(ft, j = "mg", align = "left", part = "all")
+  ft <- flextable::align(ft, i = 2, align = "center", part = "header")
+  ft <- flextable::align(ft, i = 1, align = "left",   part = "header")
+  ft <- flextable::bold(ft, part = "header")
+  ft <- flextable::hline_bottom(ft, border = blk, part = "header")
+  ft <- flextable::fontsize(ft, size = 9, part = "all")
+  ft <- flextable::fontsize(ft, i = 1, size = 11, part = "header")
+  ft <- flextable::line_spacing(ft, space = 1.4, part = "header")
+  flextable::set_table_properties(ft, layout = "autofit", width = 1)
+}
+
+# One cross-tab per equation for one scale. Call inside a results='asis' chunk.
+emit_senke <- function(scale, scale_label) {
+  cat("\n\n## ", scale_label, "\n\n", sep = "")
+  for (eq in reg$equation) {
+    r   <- reg[reg$equation == eq, ]
+    res <- senke_tab(eq, scale)
+    ft  <- senke_ft(res, paste0("CISPLATIN · ", r$type, " · ", r$label))
+    save_ft_docx(ft, paste0("senke_", scale, "_", eq))
+    cat("\n\n### ", r$type, " — ", r$label, "\n\n", sep = "")
+    cat(flextable::flextable_to_rmd(ft)); cat("\n\n")
+    cat(sprintf(paste0(
+      "N = %s with both GFRs · **concordant %.1f%%** · overdosed %.1f%% · ",
+      "underdosed %.1f%% · [\U0001F4C4 Word](../tables/heatmap/senke_%s_%s.docx)\n\n"),
+      format(res$total, big.mark = ","), res$conc, res$over, res$under, scale, eq))
+  }
+}
 ```
 
 # 3 Overview
@@ -1295,6 +1431,8 @@ subgroup definitions.
 | `pct_over` | 0–100 | % of the subgroup classified Overdose → **OVERDOSE (%)** cells |
 | `pct_under` | 0–100 | % of the subgroup classified Underdose → **UNDERDOSE (%)** cells |
 | `equation` / `type` / `label` | — | equation id / eGFR family / display name (see table above) |
+| `bin60_tier` | 0–1 | **Section 17** binary rule: 1 = GFR ≥ 60 (full dose), 0 = GFR < 60 (avoid). Built for every equation and for mGFR, on both scales; kept out of `drug` so it cannot reach the LOESS panels. |
+| SENKE cells | *n (row %)* | **Section 18** cisplatin cross-tab: row = the dose mGFR prescribes, column = the dose the equation prescribes, both from `dose_tier(., "cisplatin")`. Rows sum to 100 %. |
 
 Cell colour: two versions of the same tables — **Part A** categorical (yellow <5 / orange 5–10 / red 10–20 / purple >20) and **Part B** continuous yellow→red (worst at ≥30 %). Higher % = worse in both; the number is printed in every cell.
 
@@ -2090,7 +2228,86 @@ cat("[📄 Download Table 1 as Word](../tables/heatmap/table1_fried592.docx)\n\n
 ```
 
 
-# 17 Notes
+# 17 Overdose and underdose heatmaps — binary full-dose rule
+
+A single binary variable is built **for every equation**: GFR **≥ 60 → full dose**, GFR **< 60 →
+avoid**. The same cut is applied to measured GFR, and the two decisions are compared patient by
+patient:
+
+- **Overdose** — the equation says *full dose*, measured GFR says *avoid*.
+- **Underdose** — the equation says *avoid*, measured GFR says *full dose*.
+
+Each cell is the **percent of that subgroup** mis-classified, on the same yellow → red scale as
+Part B. All eight equations are shown, including CKD-EPI 4-marker.
+
+::: {.callout-note}
+## Two names for the same two scales
+
+The brief calls absolute GFR *BSA-adjusted* (adjusted to the patient's own body surface area) and
+indexed GFR *non-adjusted*. Elsewhere on this page the same two scales are called *non-indexed*
+and *indexed*. The units are the unambiguous part, so both headings below lead with them. The two
+sarcopenia columns come from the 465-patient body-composition subset; every other column is drawn
+from all 1,200.
+:::
+
+```{r}
+#| label: bin60-nonindex
+#| results: asis
+emit_bin60(cl_bin60_nonindex, "nonindex",
+           "BSA-adjusted — absolute GFR (mL/min)")
+```
+
+```{r}
+#| label: bin60-index
+#| results: asis
+emit_bin60(cl_bin60_index, "index",
+           "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)")
+```
+
+# 18 SENKE — Cisplatin dosing thresholds
+
+Cisplatin is dosed from GFR in four bands:
+
+| GFR (mL/min) | Dose |
+|---|---|
+| ≥ 60 | Full dose |
+| 50 to < 60 | 25 % dose reduction |
+| 40 to < 50 | 50 % dose reduction |
+| < 40 | Avoid cisplatin |
+
+Each table below is a cross-tabulation for one equation: **rows are the dose measured GFR
+prescribes**, **columns are the dose the equation prescribes**. Cells are *n (row %)*, so each row
+sums to 100 % and reads as "of the patients who truly need this dose, where would the equation put
+them?" The diagonal is agreement; everything off it is a patient the equation would dose
+differently from the gold standard.
+
+- **Red** — below the diagonal: the equation gives **more** drug than measured GFR allows.
+- **Blue** — above the diagonal: the equation gives **less** drug than measured GFR allows.
+
+Colour saturates at a row percentage of 50. All eight equations are shown, on both scales.
+
+::: {.callout-note}
+## One boundary made explicit
+
+The brief gives *full dose for GFR > 60* with the next band at *50–59*. The bands here use
+**≥ 60** for full dose and **50 to < 60** for the 25 % reduction, so no GFR falls in the gap
+between 59 and 60. This matches `dose_tier()`, which every other cisplatin table on this page
+already uses, so Section 18 and Section 15 cannot disagree.
+:::
+
+```{r}
+#| label: senke-nonindex
+#| results: asis
+emit_senke("nonindex", "BSA-adjusted — absolute GFR (mL/min)")
+```
+
+```{r}
+#| label: senke-index
+#| results: asis
+emit_senke("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)")
+```
+
+# 19 Notes
 
 - **Reference.** Measured GFR (⁵¹Cr-EDTA) is the gold standard; each equation is compared to mGFR on
   the matching scale (indexed vs indexed, non-indexed vs non-indexed).
