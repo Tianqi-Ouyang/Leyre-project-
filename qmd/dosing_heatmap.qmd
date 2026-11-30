@@ -1267,10 +1267,6 @@ SENKE_LEVELS <- c(3, 2, 1, 0)                     # descending = most drug first
 SENKE_LABS   <- c("3" = "Full dose\n(≥60)",   "2" = "−25% dose\n(50 to <60)",
                   "1" = "−50% dose\n(40 to <50)", "0" = "Avoid\n(<40)")
 SENKE_KEYS   <- paste0("t", SENKE_LEVELS)
-# Two ramps, because the two kinds of discordance are not the same mistake.
-SENKE_OVER   <- c("#FFF5F0", "#FCBBA1", "#FB6A4A", "#CB181D")  # equation gives MORE drug
-SENKE_UNDER  <- c("#F7FBFF", "#C6DBEF", "#6BAED6", "#2171B5")  # equation gives LESS drug
-SENKE_DOM    <- 50                                # row-% at which either ramp saturates
 
 senke_tab <- function(eq, scale, data = dat) {
   r  <- reg[reg$equation == eq, ]
@@ -1316,27 +1312,11 @@ senke_ft <- function(res, title, unit) {
          values = c("", paste0("Measured GFR ", unit, " \u2014 dose required, n (column %)"), ""),
          colwidths = c(1, nb, 1))
   ft <- flextable::add_header_row(ft, top = TRUE, values = title, colwidths = nb + 2)
-  # Shading. Rows are eGFR, columns mGFR, both ordered most drug first, so a
-  # cell ABOVE the diagonal (i < j) is the equation giving MORE drug than
-  # measured GFR allows. That is the opposite side from the old mGFR-on-the-
-  # left layout -- transposing the table moves the red triangle with it.
-  for (j in seq_along(SENKE_KEYS)) {
-    fills <- vapply(seq_len(nb), function(i) {
-      v <- res$pct[i, j]
-      if (is.na(v)) "#FFFFFF"
-      else if (i == j) "#EDEDED"                       # concordant: neutral
-      else ramp_fill(v, if (i < j) SENKE_OVER else SENKE_UNDER, SENKE_DOM)
-    }, "")
-    ft <- flextable::bg(ft, i = seq_len(nb), j = SENKE_KEYS[j], bg = fills, part = "body")
-    # White text only on the deep end of either ramp. 0.55 put it on cells
-    # around 28 %, where the red is still light enough that white reads at
-    # about 2.4:1; 0.70 keeps white for the saturated cells and leaves the
-    # mid-tones dark on light.
-    dark <- which(!is.na(res$pct[, j]) & res$pct[, j] >= 0.70 * SENKE_DOM &
-                  seq_len(nb) != j)
-    if (length(dark))
-      ft <- flextable::color(ft, i = dark, j = SENKE_KEYS[j], color = "white", part = "body")
-  }
+  # No cell shading: these tables are plain black on white, by request. Rows
+  # are eGFR and columns mGFR, both ordered most drug first, so a cell ABOVE
+  # the diagonal is the equation giving MORE drug than measured GFR allows and
+  # one BELOW it is the equation giving less -- stated in the prose instead of
+  # being carried by colour.
   ft <- flextable::bold(ft, j = "eg", part = "body")
   ft <- flextable::bold(ft, i = tot_row, part = "body")
   ft <- flextable::hline(ft, i = nb, border = thin, part = "body")
@@ -2623,10 +2603,13 @@ put them?" Column headers carry the N in that measured-GFR band; the right-hand 
 is how many patients the equation puts in each band. The diagonal is agreement; everything off it
 is a patient the equation would dose differently from the gold standard.
 
-- **Red** — above the diagonal: the equation gives **more** drug than measured GFR allows.
-- **Blue** — below the diagonal: the equation gives **less** drug than measured GFR allows.
+Both axes run most drug first, so which side of the diagonal a cell sits on says which way the
+error goes:
 
-Colour saturates at a column percentage of 50. All eight equations are shown, on both scales.
+- **Above the diagonal** — the equation gives **more** drug than measured GFR allows (overdose).
+- **Below the diagonal** — the equation gives **less** drug than measured GFR allows (underdose).
+
+The tables are plain black on white. All eight equations are shown, on both scales.
 
 ::: {.callout-note}
 ## One boundary made explicit
