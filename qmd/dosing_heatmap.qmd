@@ -1082,11 +1082,26 @@ t1_n_pct <- function(f) {
   n <- sum(!is.na(f)); if (!n) return("—")
   k <- sum(f, na.rm = TRUE); sprintf("%d (%.1f%%)", k, k / n * 100)
 }
+# Fisher's exact here is a Monte Carlo test, so it needs a fixed seed or the
+# p-value moves a little on every render — enough to flip a borderline cell
+# across 0.05 between renders of the same manuscript table. The seed is set
+# immediately before the draw rather than once at the top of the document, so
+# the result does not depend on chunk execution order or on how many other
+# tables were built first. B is raised well above the default to shrink the
+# Monte Carlo error: at p = 0.04 the standard error is ~0.0006 for B = 1e5,
+# against ~0.0014 for B = 20,000.
+T1_MC_SEED <- 20261130L    # arbitrary, fixed so every render agrees
+T1_MC_B    <- 100000L
+
 t1_p_tab <- function(tab) {
   if (any(dim(tab) < 2) || sum(tab) == 0) return(NA_real_)
   ex <- suppressWarnings(stats::chisq.test(tab)$expected)
-  if (any(ex < 5)) stats::fisher.test(tab, simulate.p.value = TRUE, B = 20000)$p.value
-  else suppressWarnings(stats::chisq.test(tab)$p.value)
+  if (any(ex < 5)) {
+    set.seed(T1_MC_SEED)
+    stats::fisher.test(tab, simulate.p.value = TRUE, B = T1_MC_B)$p.value
+  } else {
+    suppressWarnings(stats::chisq.test(tab)$p.value)
+  }
 }
 # `lvl = TRUE` marks an indented level of a categorical variable; those print
 # unbolded, everything else bold.
@@ -1313,6 +1328,165 @@ emit_senke <- function(scale, scale_label) {
       format(res$total, big.mark = ","), res$conc, res$over, res$under, scale, eq))
   }
 }
+
+# ===== Sankey diagrams =====================================================
+# Two stacked columns of categories joined by ribbons: left = the band a
+# patient falls in under one GFR measure, right = the band under another,
+# ribbon width = how many patients make that move. Built from geom_polygon /
+# geom_rect / geom_text rather than a Sankey package, for two reasons:
+# ggalluvial 0.12.6 needs ggplot2 >= 3.5.2 and this project is on 3.5.1, and
+# upgrading ggplot2 to get it would re-render all 256 existing figures; and
+# plain polygons are what rvg::dml turns into ordinary editable PowerPoint
+# shapes, which a package's custom grobs are not guaranteed to be.
+
+# KDIGO GFR categories.
+G_LABS <- c("G1 (≥90)", "G2 (60-89)", "G3a (45-59)", "G3b (30-44)",
+            "G4 (15-29)", "G5 (<15)")
+G_COLS <- stats::setNames(c("#2E8B3C", "#1F6FD0", "#E8820C", "#C8201F",
+                            "#6A2FA0", "#444444"), G_LABS)
+# cut() is right = FALSE, so the intervals come out ascending and the labels
+# have to be reversed; the factor is then re-levelled G1-first so G1 sits at
+# the top of the column.
+g_stage <- function(gfr)
+  factor(as.character(cut(gfr, c(-Inf, 15, 30, 45, 60, 90, Inf), right = FALSE,
+                          labels = rev(G_LABS))), levels = G_LABS)
+
+# Cisplatin dose bands: dose_tier(., "cisplatin") relabelled onto one line.
+# SENKE_LABS carries a newline for the table header, which wraps badly inside
+# a node box. Same four bands as Section 18, so the two cannot disagree.
+CIS_LABS <- c("Full dose (≥60)", "−25% dose (50-59)",
+              "−50% dose (40-49)", "Avoid (<40)")
+CIS_COLS <- stats::setNames(c("#2E8B3C", "#E8820C", "#C8201F", "#6A2FA0"), CIS_LABS)
+cis_band <- function(gfr)
+  factor(CIS_LABS[match(dose_tier(gfr, "cisplatin"), c(3, 2, 1, 0))], levels = CIS_LABS)
+
+# One Sankey. `xl`/`xr` are factors on the SAME level set; nodes stack from the
+# top in level order. Flow and node labels are percentages of the plotted N;
+# a node too short to hold its label is labelled outside the column instead.
+sankey_plot <- function(xl, xr, lab_l, lab_r, cols, title, subtitle = NULL,
+                        min_flow = 1.5, min_node = 6,
+                        nw = 0.17, gap = 0.016, np = 80) {
+  lev <- levels(xl)
+  ok  <- !is.na(xl) & !is.na(xr)
+  L   <- factor(xl[ok], lev); R <- factor(xr[ok], lev); N <- length(L)
+  nL  <- as.integer(table(L)); nR <- as.integer(table(R))
+  M   <- matrix(as.integer(table(L, R)), length(lev), dimnames = list(lev, lev))
+
+  # Node spans. Bars take N minus the gaps, so bar height stays proportional
+  # to count; a level with no patients is skipped and takes no gap.
+  span <- function(cnt) {
+    g <- gap * N; h <- N - g * max(sum(cnt > 0) - 1, 0)
+    top <- bot <- rep(NA_real_, length(cnt)); y <- N; first <- TRUE
+    for (i in seq_along(cnt)) {
+      if (cnt[i] == 0) next
+      if (!first) y <- y - g
+      first <- FALSE
+      top[i] <- y; bot[i] <- y - cnt[i] / N * h; y <- bot[i]
+    }
+    list(top = top, bot = bot)
+  }
+  sl <- span(nL); sr <- span(nR)
+
+  # Ribbon edges follow a raised cosine, so they leave and meet the columns
+  # horizontally. Outgoing flows stack down each left node in target order,
+  # incoming flows down each right node in source order.
+  t  <- seq(0, 1, length.out = np); sm <- 0.5 - 0.5 * cos(pi * t)
+  xs <- nw + t * (1 - 2 * nw)
+  cl <- sl$top; cr <- sr$top
+  poly <- list(); fl <- list(); k <- 0
+  for (i in seq_along(lev)) for (j in seq_along(lev)) {
+    cij <- M[i, j]; if (is.na(cij) || cij == 0) next
+    k  <- k + 1
+    lt <- cl[i]; lb <- lt - cij / nL[i] * (sl$top[i] - sl$bot[i]); cl[i] <- lb
+    rt <- cr[j]; rb <- rt - cij / nR[j] * (sr$top[j] - sr$bot[j]); cr[j] <- rb
+    poly[[k]] <- data.frame(grp = k, fill = unname(cols[lev[i]]),
+                            x = c(xs, rev(xs)),
+                            y = c(lt + (rt - lt) * sm, rev(lb + (rb - lb) * sm)))
+    pct <- cij / N * 100
+    if (pct >= min_flow)
+      fl[[k]] <- data.frame(x = c(nw + 0.022, 1 - nw - 0.022),
+                            y = c((lt + lb) / 2, (rt + rb) / 2),
+                            h = c(0, 1), lab = sprintf("%.0f%%", pct))
+  }
+  poly <- dplyr::bind_rows(poly); fl <- dplyr::bind_rows(fl)
+
+  nd <- rbind(
+    data.frame(lev = lev, cnt = nL, top = sl$top, bot = sl$bot,
+               xmin = 0, xmax = nw, out_x = -0.014, hj = 1),
+    data.frame(lev = lev, cnt = nR, top = sr$top, bot = sr$bot,
+               xmin = 1 - nw, xmax = 1, out_x = 1.014, hj = 0))
+  nd      <- nd[!is.na(nd$top), ]
+  nd$pct  <- nd$cnt / N * 100
+  nd$mid  <- (nd$top + nd$bot) / 2
+  nd$big  <- nd$pct >= min_node
+
+  ggplot2::ggplot() +
+    ggplot2::geom_polygon(data = poly, ggplot2::aes(x, y, group = grp, fill = I(fill)),
+                          alpha = 0.55) +
+    ggplot2::geom_rect(data = nd,
+      ggplot2::aes(xmin = xmin, xmax = xmax, ymin = bot, ymax = top,
+                   fill = I(unname(cols[lev])))) +
+    ggplot2::geom_text(data = subset(nd, big), size = 3.0, colour = "white",
+      fontface = "bold", lineheight = 0.95,
+      ggplot2::aes(x = (xmin + xmax) / 2, y = mid,
+                   label = sprintf("%s\n%d (%.0f%%)", lev, cnt, pct))) +
+    ggplot2::geom_text(data = subset(nd, !big), size = 2.7, colour = "grey15",
+      ggplot2::aes(x = out_x, y = mid, hjust = hj,
+                   label = sprintf("%s  %d (%.0f%%)", lev, cnt, pct))) +
+    ggplot2::geom_text(data = fl, size = 2.8, colour = "grey30",
+                       ggplot2::aes(x, y, label = lab, hjust = h)) +
+    ggplot2::scale_x_continuous(breaks = c(nw / 2, 1 - nw / 2),
+                                labels = c(lab_l, lab_r), position = "top",
+                                expand = ggplot2::expansion(mult = 0.26)) +
+    ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.02, 0.04))) +
+    ggplot2::labs(title = title, subtitle = subtitle, x = NULL, y = NULL) +
+    ggplot2::theme_minimal(base_size = 12) +
+    ggplot2::theme(
+      axis.text.x  = ggplot2::element_text(face = "bold", size = 11, colour = "grey10"),
+      axis.text.y  = ggplot2::element_blank(),
+      panel.grid   = ggplot2::element_blank(),
+      plot.title   = ggplot2::element_text(face = "bold", size = 12, colour = "grey10"),
+      plot.subtitle = ggplot2::element_text(size = 9.5, colour = "grey30"))
+}
+
+# % of patients the two measures put in the same band -- for the subtitle.
+.sank_sub <- function(a, b) {
+  ok <- !is.na(a) & !is.na(b)
+  sprintf("N = %s with both values · %.1f%% stay in the same band",
+          format(sum(ok), big.mark = ","), mean(a[ok] == b[ok]) * 100)
+}
+
+# Measured GFR on the left, each equation on the right. One deck per call.
+emit_sankey <- function(scale, scale_label, bander, cols, what, fname, data = dat) {
+  cat("\n\n## ", scale_label, "\n\n", sep = "")
+  mg <- bander(data[[MGFR[[scale]]]])
+  ps <- lapply(reg$equation, function(eq) {
+    r  <- reg[reg$equation == eq, ]
+    eg <- bander(data[[if (scale == "index") r$index_col[[1]] else r$nonindex_col[[1]]]])
+    sankey_plot(mg, eg, "Measured GFR", paste0(r$type, " · ", r$label), cols,
+                paste0(what, " · ", r$type, " · ", r$label), .sank_sub(mg, eg))
+  })
+  emit_plots(ps, fname)
+}
+
+# The attached figure's own comparison: a creatinine equation against the
+# creatinine + cystatin C equation of the same family. No measured GFR.
+CRCYS_PAIRS <- list(list(l = "CKDEPIcr21", r = "CKDEPIcrcys21", fam = "CKD-EPI"),
+                    list(l = "EKFCcr",     r = "EKFCcrcys",     fam = "EKFC"))
+emit_sankey_crcys <- function(scale, scale_label, fname, data = dat) {
+  cat("\n\n## ", scale_label, "\n\n", sep = "")
+  col_of <- function(eq) {
+    r <- reg[reg$equation == eq, ]
+    data[[if (scale == "index") r$index_col[[1]] else r$nonindex_col[[1]]]]
+  }
+  ps <- lapply(CRCYS_PAIRS, function(pr) {
+    a <- g_stage(col_of(pr$l)); b <- g_stage(col_of(pr$r))
+    sankey_plot(a, b, paste0(pr$fam, " creatinine"), paste0(pr$fam, " creatinine + cystatin C"),
+                G_COLS, paste0("KDIGO stage · ", pr$fam, " · creatinine vs creatinine + cystatin C"),
+                .sank_sub(a, b))
+  })
+  emit_plots(ps, fname)
+}
 ```
 
 # 3 Overview
@@ -1476,7 +1650,9 @@ subgroup definitions.
 | `pct_under` | 0–100 | % of the subgroup classified Underdose → **UNDERDOSE (%)** cells |
 | `equation` / `type` / `label` | — | equation id / eGFR family / display name (see table above) |
 | `bin60_tier` | 0–1 | **Section 17** binary rule: 1 = GFR ≥ 60 (full dose), 0 = GFR < 60 (avoid). Built for every equation and for mGFR, on both scales; kept out of `drug` so it cannot reach the LOESS panels. |
-| SENKE cells | *n (row %)* | **Section 18** cisplatin cross-tab: row = the dose mGFR prescribes, column = the dose the equation prescribes, both from `dose_tier(., "cisplatin")`. Rows sum to 100 %. |
+| `g_stage` | G1 (≥90) · G2 (60-89) · G3a (45-59) · G3b (30-44) · G4 (15-29) · G5 (<15) | **Section 19** KDIGO GFR category, from any GFR column. Band edges are the KDIGO ones; `cut(..., right = FALSE)`, so 90 is G1 and 59.9 is G3a. |
+| `cis_band` | Full dose (≥60) · −25% (50-59) · −50% (40-49) · Avoid (<40) | **Section 19** cisplatin Sankey nodes. A one-line relabelling of `dose_tier(., "cisplatin")`, so it is the same banding as Section 18. |
+| Cisplatin cross-tab cells | *n (row %)* | **Section 18**: row = the dose mGFR prescribes, column = the dose the equation prescribes, both from `dose_tier(., "cisplatin")`. Rows sum to 100 %. |
 
 Cell colour: two versions of the same tables — **Part A** categorical (yellow <5 / orange 5–10 / red 10–20 / purple >20) and **Part B** continuous yellow→red (worst at ≥30 %). Higher % = worse in both; the number is printed in every cell.
 
@@ -2352,7 +2528,9 @@ emit_bin60(cl_bin60_index, "index",
            "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)")
 ```
 
-# 18 SENKE — Cisplatin dosing thresholds
+# 18 Cisplatin dosing thresholds — cross-tabulation
+
+*Previously headed "SENKE". That was a transcription of **Sankey**, and the Sankey diagrams themselves are now [Section 19](#sankey-diagrams); this section keeps the cross-tabulated form of the same four bands.*
 
 Cisplatin is dosed from GFR in four bands:
 
@@ -2383,6 +2561,10 @@ between 59 and 60. This matches `dose_tier()`, which every other cisplatin table
 already uses, so Section 18 and Section 15 cannot disagree.
 :::
 
+The same four bands are drawn as Sankey diagrams in
+**[Section 19](#sankey-diagrams)** — the cross-tabs below give the exact row percentages,
+the Sankeys show the movement.
+
 ```{r}
 #| label: senke-nonindex
 #| results: asis
@@ -2395,7 +2577,105 @@ emit_senke("nonindex", "BSA-adjusted — absolute GFR (mL/min)")
 emit_senke("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)")
 ```
 
-# 19 Notes
+# 19 Sankey diagrams
+
+Where the patients move. Each diagram puts one GFR measure on the left and another on the
+right, splits both into the same bands, and draws a ribbon for every group of patients that
+moves between them. Ribbon width is the number of patients; ribbons are coloured by where
+they **start**, so a band's colour can be followed across to see where it lands.
+
+- **Node label** — the band, its *n*, and its share of the cohort. Bands too thin to hold a
+  label are labelled beside the column.
+- **Ribbon label** — that flow as a percentage of the cohort, shown at both ends. Flows under
+  1.5 % are left unlabelled to keep the figure readable.
+- **Subtitle** — N with both values, and the percentage that stay in the same band, i.e. the
+  diagonal.
+
+Measured GFR is on the left in the first two sets, so every ribbon that is not horizontal is
+a patient the equation would place somewhere the gold standard does not. All eight equations,
+both scales.
+
+::: {.callout-note}
+## The same numbers as Section 18, drawn instead of tabulated
+
+The cisplatin set below uses `dose_tier(., "cisplatin")` — the identical four bands as the
+[Section 18](#cisplatin-dosing-thresholds-cross-tabulation) cross-tabs. Section 18 gives the row
+percentages exactly; this section shows the same movement as flows. Read Section 18 for the
+numbers and this one for the shape.
+:::
+
+## KDIGO GFR category
+
+Measured GFR against each equation, split into the KDIGO G stages (G1 ≥ 90, G2 60–89,
+G3a 45–59, G3b 30–44, G4 15–29, G5 < 15 mL/min/1.73 m²).
+
+```{r}
+#| label: sankey-kdigo-nonindex
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 5.2
+emit_sankey("nonindex", "BSA-adjusted — absolute GFR (mL/min)", g_stage, G_COLS,
+            "KDIGO stage", "sankey-kdigo-nonindex")
+```
+
+```{r}
+#| label: sankey-kdigo-index
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 5.2
+emit_sankey("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)", g_stage, G_COLS,
+            "KDIGO stage", "sankey-kdigo-index")
+```
+
+## Cisplatin dose band
+
+The same construction on the four cisplatin bands: full dose ≥ 60, −25 % at 50–59, −50 % at
+40–49, avoid below 40. A ribbon running **upward** from left to right is a patient the
+equation would give more drug than measured GFR allows.
+
+```{r}
+#| label: sankey-cisplatin-nonindex
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 4.6
+emit_sankey("nonindex", "BSA-adjusted — absolute GFR (mL/min)", cis_band, CIS_COLS,
+            "Cisplatin dose", "sankey-cisplatin-nonindex")
+```
+
+```{r}
+#| label: sankey-cisplatin-index
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 4.6
+emit_sankey("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)", cis_band, CIS_COLS,
+            "Cisplatin dose", "sankey-cisplatin-index")
+```
+
+## Creatinine vs creatinine + cystatin C
+
+The comparison in the figure this section was modelled on: one creatinine equation against the
+creatinine + cystatin C equation of the **same family**, KDIGO stages, measured GFR not
+involved. This is the reclassification a clinic would see from adding cystatin C to a panel
+that already has creatinine.
+
+```{r}
+#| label: sankey-crcys-nonindex
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 5.2
+emit_sankey_crcys("nonindex", "BSA-adjusted — absolute GFR (mL/min)", "sankey-crcys-nonindex")
+```
+
+```{r}
+#| label: sankey-crcys-index
+#| results: asis
+#| fig-width: 8.6
+#| fig-height: 5.2
+emit_sankey_crcys("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)", "sankey-crcys-index")
+```
+
+
+# 20 Notes
 
 - **Reference.** Measured GFR (⁵¹Cr-EDTA) is the gold standard; each equation is compared to mGFR on
   the matching scale (indexed vs indexed, non-indexed vs non-indexed).
