@@ -1259,49 +1259,70 @@ senke_tab <- function(eq, scale, data = dat) {
   te <- dose_tier(g, "cisplatin")
   tr <- dose_tier(data[[MGFR[[scale]]]], "cisplatin")
   ok <- !is.na(te) & !is.na(tr); te <- te[ok]; tr <- tr[ok]
-  n   <- vapply(SENKE_LEVELS, function(l) sum(tr == l), 0L)
+  # ROWS are the dose the EQUATION prescribes, COLUMNS the dose MEASURED GFR
+  # prescribes: cnt[i, j] = eGFR band i, mGFR band j. outer() fills row-first,
+  # so `te` is the first argument.
   cnt <- outer(SENKE_LEVELS, SENKE_LEVELS,
-               Vectorize(function(a, b) sum(tr == a & te == b)))
-  # A matrix is column-major, so dividing by a length-4 vector divides row i
-  # by n[i] -- row percentages, which is what each row should sum to 100 on.
-  pct <- cnt / ifelse(n == 0, NA_integer_, n) * 100
-  disp <- tibble::tibble(mg = unname(SENKE_LABS[as.character(SENKE_LEVELS)]), N = n)
+               Vectorize(function(a, b) sum(te == a & tr == b)))
+  nco <- colSums(cnt)            # n per measured-GFR band -> the column headers
+  nro <- rowSums(cnt)            # n per equation band     -> the Total column
+  # COLUMN percentages, so each column sums to 100. sweep(MARGIN = 2) divides
+  # column j by nco[j]; plain `cnt / nco` would recycle down the columns and
+  # silently give row percentages instead.
+  pct <- sweep(cnt, 2, ifelse(nco == 0, NA_real_, nco), "/") * 100
+  lab <- unname(SENKE_LABS[as.character(SENKE_LEVELS)])
+  disp <- tibble::tibble(eg = c(lab, "Total"))
   for (j in seq_along(SENKE_LEVELS))
-    disp[[SENKE_KEYS[j]]] <- ifelse(is.na(pct[, j]), "—",
-                                    sprintf("%d (%.1f%%)", cnt[, j], pct[, j]))
-  list(disp = disp, pct = pct, n = n, total = length(te),
+    disp[[SENKE_KEYS[j]]] <- c(ifelse(is.na(pct[, j]), "—",
+                                      sprintf("%d (%.1f%%)", cnt[, j], pct[, j])), "")
+  disp$tot <- c(as.character(nro), format(sum(cnt), big.mark = ","))
+  list(disp = disp, pct = pct, cnt = cnt, nco = nco, nro = nro, total = length(te),
        conc  = mean(te == tr) * 100,
        over  = mean(te >  tr) * 100,
        under = mean(te <  tr) * 100)
 }
 
-senke_ft <- function(res, title) {
-  blk <- officer::fp_border(color = "black", width = 1.5)
-  ft  <- flextable::flextable(res$disp, col_keys = c("mg", "N", SENKE_KEYS))
-  ft  <- flextable::set_header_labels(ft, values = c(
-    list(mg = "Measured GFR\n(dose prescribed)", N = "N"),
-    stats::setNames(as.list(unname(SENKE_LABS[as.character(SENKE_LEVELS)])), SENKE_KEYS)))
-  ft  <- flextable::add_header_row(ft, top = TRUE,
-           values = c("", "", "Dose prescribed by the equation (eGFR)"),
-           colwidths = c(1, 1, length(SENKE_KEYS)))
-  ft  <- flextable::add_header_row(ft, top = TRUE, values = title,
-                                   colwidths = 2 + length(SENKE_KEYS))
+senke_ft <- function(res, title, unit) {
+  blk  <- officer::fp_border(color = "black", width = 1.5)
+  thin <- officer::fp_border(color = "grey60", width = 0.75)
+  nb   <- length(SENKE_LEVELS)
+  tot_row <- nb + 1                                   # the Total line
+  ft <- flextable::flextable(res$disp, col_keys = c("eg", SENKE_KEYS, "tot"))
+  ft <- flextable::set_header_labels(ft, values = c(
+    list(eg = paste0("Dose prescribed by\nthe equation (eGFR)\n", unit)),
+    stats::setNames(as.list(sprintf("%s\n(n=%d)",
+        unname(SENKE_LABS[as.character(SENKE_LEVELS)]), res$nco)), SENKE_KEYS),
+    list(tot = "Total")))
+  ft <- flextable::add_header_row(ft, top = TRUE,
+         values = c("", paste0("Measured GFR ", unit, " \u2014 dose required, n (column %)"), ""),
+         colwidths = c(1, nb, 1))
+  ft <- flextable::add_header_row(ft, top = TRUE, values = title, colwidths = nb + 2)
+  # Shading. Rows are eGFR, columns mGFR, both ordered most drug first, so a
+  # cell ABOVE the diagonal (i < j) is the equation giving MORE drug than
+  # measured GFR allows. That is the opposite side from the old mGFR-on-the-
+  # left layout -- transposing the table moves the red triangle with it.
   for (j in seq_along(SENKE_KEYS)) {
-    fills <- vapply(seq_along(SENKE_LEVELS), function(i) {
+    fills <- vapply(seq_len(nb), function(i) {
       v <- res$pct[i, j]
       if (is.na(v)) "#FFFFFF"
       else if (i == j) "#EDEDED"                       # concordant: neutral
-      else ramp_fill(v, if (j < i) SENKE_OVER else SENKE_UNDER, SENKE_DOM)
+      else ramp_fill(v, if (i < j) SENKE_OVER else SENKE_UNDER, SENKE_DOM)
     }, "")
-    ft <- flextable::bg(ft, j = SENKE_KEYS[j], bg = fills, part = "body")
-    dark <- which(!is.na(res$pct[, j]) & res$pct[, j] >= 0.55 * SENKE_DOM &
-                  seq_along(SENKE_LEVELS) != j)
+    ft <- flextable::bg(ft, i = seq_len(nb), j = SENKE_KEYS[j], bg = fills, part = "body")
+    # White text only on the deep end of either ramp. 0.55 put it on cells
+    # around 28 %, where the red is still light enough that white reads at
+    # about 2.4:1; 0.70 keeps white for the saturated cells and leaves the
+    # mid-tones dark on light.
+    dark <- which(!is.na(res$pct[, j]) & res$pct[, j] >= 0.70 * SENKE_DOM &
+                  seq_len(nb) != j)
     if (length(dark))
       ft <- flextable::color(ft, i = dark, j = SENKE_KEYS[j], color = "white", part = "body")
   }
-  ft <- flextable::bold(ft, j = "mg", part = "body")
-  ft <- flextable::align(ft, j = c("N", SENKE_KEYS), align = "center", part = "all")
-  ft <- flextable::align(ft, j = "mg", align = "left", part = "all")
+  ft <- flextable::bold(ft, j = "eg", part = "body")
+  ft <- flextable::bold(ft, i = tot_row, part = "body")
+  ft <- flextable::hline(ft, i = nb, border = thin, part = "body")
+  ft <- flextable::align(ft, j = c(SENKE_KEYS, "tot"), align = "center", part = "all")
+  ft <- flextable::align(ft, j = "eg", align = "left", part = "all")
   ft <- flextable::align(ft, i = 2, align = "center", part = "header")
   ft <- flextable::align(ft, i = 1, align = "left",   part = "header")
   ft <- flextable::bold(ft, part = "header")
@@ -1318,7 +1339,8 @@ emit_senke <- function(scale, scale_label) {
   for (eq in reg$equation) {
     r   <- reg[reg$equation == eq, ]
     res <- senke_tab(eq, scale)
-    ft  <- senke_ft(res, paste0("CISPLATIN · ", r$type, " · ", r$label))
+    ft  <- senke_ft(res, paste0("CISPLATIN · ", r$type, " · ", r$label),
+                    if (scale == "index") "(mL/min/1.73 m²)" else "(mL/min)")
     save_ft_docx(ft, paste0("senke_", scale, "_", eq))
     cat("\n\n### ", r$type, " — ", r$label, "\n\n", sep = "")
     cat(flextable::flextable_to_rmd(ft)); cat("\n\n")
@@ -1652,7 +1674,7 @@ subgroup definitions.
 | `bin60_tier` | 0–1 | **Section 17** binary rule: 1 = GFR ≥ 60 (full dose), 0 = GFR < 60 (avoid). Built for every equation and for mGFR, on both scales; kept out of `drug` so it cannot reach the LOESS panels. |
 | `g_stage` | G1 (≥90) · G2 (60-89) · G3a (45-59) · G3b (30-44) · G4 (15-29) · G5 (<15) | **Section 19** KDIGO GFR category, from any GFR column. Band edges are the KDIGO ones; `cut(..., right = FALSE)`, so 90 is G1 and 59.9 is G3a. |
 | `cis_band` | Full dose (≥60) · −25% (50-59) · −50% (40-49) · Avoid (<40) | **Section 19** cisplatin Sankey nodes. A one-line relabelling of `dose_tier(., "cisplatin")`, so it is the same banding as Section 18. |
-| Cisplatin cross-tab cells | *n (row %)* | **Section 18**: row = the dose mGFR prescribes, column = the dose the equation prescribes, both from `dose_tier(., "cisplatin")`. Rows sum to 100 %. |
+| Cisplatin cross-tab cells | *n (column %)* | **Section 18**: column = the dose mGFR prescribes, row = the dose the equation prescribes, both from `dose_tier(., "cisplatin")`. Columns sum to 100 %. |
 
 Cell colour: two versions of the same tables — **Part A** categorical (yellow <5 / orange 5–10 / red 10–20 / purple >20) and **Part B** continuous yellow→red (worst at ≥30 %). Higher % = worse in both; the number is printed in every cell.
 
@@ -2541,16 +2563,17 @@ Cisplatin is dosed from GFR in four bands:
 | 40 to < 50 | 50 % dose reduction |
 | < 40 | Avoid cisplatin |
 
-Each table below is a cross-tabulation for one equation: **rows are the dose measured GFR
-prescribes**, **columns are the dose the equation prescribes**. Cells are *n (row %)*, so each row
-sums to 100 % and reads as "of the patients who truly need this dose, where would the equation put
-them?" The diagonal is agreement; everything off it is a patient the equation would dose
-differently from the gold standard.
+Each table below is a cross-tabulation for one equation: **measured GFR runs along the top**,
+**the equation's dose runs down the left**. Cells are *n (column %)*, so each **column** sums to
+100 % and reads downward as "of the patients who truly need this dose, where would the equation
+put them?" Column headers carry the N in that measured-GFR band; the right-hand **Total** column
+is how many patients the equation puts in each band. The diagonal is agreement; everything off it
+is a patient the equation would dose differently from the gold standard.
 
-- **Red** — below the diagonal: the equation gives **more** drug than measured GFR allows.
-- **Blue** — above the diagonal: the equation gives **less** drug than measured GFR allows.
+- **Red** — above the diagonal: the equation gives **more** drug than measured GFR allows.
+- **Blue** — below the diagonal: the equation gives **less** drug than measured GFR allows.
 
-Colour saturates at a row percentage of 50. All eight equations are shown, on both scales.
+Colour saturates at a column percentage of 50. All eight equations are shown, on both scales.
 
 ::: {.callout-note}
 ## One boundary made explicit
@@ -2599,9 +2622,9 @@ both scales.
 ## The same numbers as Section 18, drawn instead of tabulated
 
 The cisplatin set below uses `dose_tier(., "cisplatin")` — the identical four bands as the
-[Section 18](#cisplatin-dosing-thresholds-cross-tabulation) cross-tabs. Section 18 gives the row
-percentages exactly; this section shows the same movement as flows. Read Section 18 for the
-numbers and this one for the shape.
+[Section 18](#cisplatin-dosing-thresholds-cross-tabulation) cross-tabs. Section 18 gives the
+column percentages exactly; this section shows the same movement as flows. Read Section 18 for
+the numbers and this one for the shape.
 :::
 
 ## KDIGO GFR category
