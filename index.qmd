@@ -16,7 +16,8 @@ Two views of that question:
 
 - **Dosing Heatmaps** — the full exploratory grid: every equation × drug × subgroup, as
   heatmaps, plus LOESS sets against several kidney-function contrasts, the carboplatin ±20 %
-  panels (with three definitions of eGFR difference), the manuscript heatmaps, Table 1 for
+  panels (three definitions of eGFR difference, each matched to the panel's equation family),
+  the manuscript heatmaps, Table 1 for
   the Fried frailty cohort, a binary **≥ 60 full-dose / < 60 avoid** heatmap for every equation,
   and the **SENKE** cisplatin cross-tabs — measured-GFR dose band against equation dose band,
   for every equation on both GFR scales.

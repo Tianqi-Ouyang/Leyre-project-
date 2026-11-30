@@ -199,7 +199,17 @@ dat <- raw %>%
     # Section 14 sensitivity definition: the same discordance measured against
     # Cockcroft-Gault creatinine clearance, both terms on the ACTUAL-BSA
     # (non-indexed) scale. This is the index the grant page plots.
-    egfr_pctdiff_cg = (CKDEPIcrcys21non_index - CGnon_index) / CGnon_index * 100
+    egfr_pctdiff_cg = (CKDEPIcrcys21non_index - CGnon_index) / CGnon_index * 100,
+    # Family-matched discordance, for the Section 14 panels whose dosing
+    # equation is EKFC. The index above is built from the two CKD-EPI
+    # equations, so using it on an EKFC panel mixed equation families: the
+    # x axis came from one pair of equations and the dosing decision from
+    # another. Same construction, EKFC pair (Veronica, review of Section 14).
+    # The EKFC index sits about 10 points less negative than the CKD-EPI one
+    # (median -5.5 % vs -16.0 %), so this is not a relabelling: it moves the
+    # curve along the axis. Scale-invariant for the same reason as above.
+    egfr_pctdiff_ekfc = (EKFCcysindex - EKFCcrindex) / EKFCcrindex * 100,
+    egfr_diff_ekfc    = EKFCcysindex - EKFCcrindex
   )
 
 # Body-composition subset (465 patients, matched on `protocol`). Adds a Prado
@@ -299,6 +309,7 @@ build_class_long <- function(scale = c("index", "nonindex"), data = dat) {
   mgfr <- data[[MGFR[[scale]]]]
   base <- dplyr::select(data, sex, bmi_grp, met_grp, age_grp, ecog_grp, fried_grp,
                         egfr_ratio, egfr_diff, egfr_pctdiff, egfr_pctdiff_cg,
+                        egfr_pctdiff_ekfc, egfr_diff_ekfc,
                         sarc_grp, muscle_z,
                         cachexia_grp, asgppp_grp)
   base$mgfr_x <- mgfr   # scale-appropriate measured GFR, for the mGFR-on-x LOESS set
@@ -724,6 +735,32 @@ DIFF_BREAKS <- seq(-80, 40, 10)
 PCTD_CG_XLAB   <- "eGFR % difference  [(CKD-EPI Cr-Cys 2021 − Cockcroft-Gault) / Cockcroft-Gault, %]"
 PCTD_CG_XLIM   <- c(-50, 40)
 PCTD_CG_BREAKS <- seq(-60, 60, 10)
+
+# --- Family-matched EKFC axes (Section 14) ---------------------------------
+# Both definitions above are built from CKD-EPI Cys 2012 and CKD-EPI Cr 2021.
+# Three of the eight panels dose by an EKFC equation, and for those the x axis
+# is rebuilt from the EKFC pair, so that the discordance on the axis and the
+# equation being tested come from the same place. Everything else keeps the
+# CKD-EPI pair: the three CKD-EPI panels, the 4-marker panel (a CKD-EPI
+# equation) and Cockcroft-Gault, which has no cystatin counterpart to pair with.
+EKFC_EQS <- c("EKFCcr", "EKFCcys", "EKFCcrcys")
+PCTD_EK_XLAB <- "eGFR % difference  [(EKFC Cys 2023 − EKFC Cr 2021) / EKFC Cr 2021, %]"
+# The EKFC index sits about 10 points less negative than the CKD-EPI one, so the
+# window is shifted by 10 to follow it: same 90-point span and the same 10-point
+# ticks as PCTD_XLIM, holding 98.6 % of patients against that window's 98.3 %.
+PCTD_EK_XLIM <- c(-50, 40)
+DIFF_EK_XLAB <- "eGFR difference  (EKFC Cys 2023 − EKFC Cr 2021, mL/min/1.73 m²)"
+# Same shift on the absolute scale: DIFF_XLIM moved by 10 (98.4 % vs 96.8 %).
+DIFF_EK_XLIM <- c(-40, 30)
+# x-axis spec for one equation, for the two Cys-minus-Cr panel sets.
+pctd_spec <- function(eq) {
+  if (eq %in% EKFC_EQS) list(xvar = "egfr_pctdiff_ekfc", xlab = PCTD_EK_XLAB, xlim = PCTD_EK_XLIM)
+  else                  list(xvar = "egfr_pctdiff",      xlab = PCTD_XLAB,    xlim = PCTD_XLIM)
+}
+diff_spec <- function(eq) {
+  if (eq %in% EKFC_EQS) list(xvar = "egfr_diff_ekfc", xlab = DIFF_EK_XLAB, xlim = DIFF_EK_XLIM)
+  else                  list(xvar = "egfr_diff",      xlab = DIFF_XLAB,    xlim = DIFF_XLIM)
+}
 # Overdose curve superimposed on the cohort distribution — the Grant page's
 # Figure 3, generalised to any equation. Carboplatin ±20 % overdose LOESS (black,
 # thick, left axis 0-100 %) over a histogram of the x variable (bars, right axis
@@ -1394,15 +1431,22 @@ equation columns plus `gender`, `BMI`, and `metastasis` (below).*
 
 ### eGFR difference definitions (the figure x-axes)
 
-Three ways of expressing how far a cystatin-informed estimate sits from a creatinine one.
-Section 14 shows all three against the same outcome; Sections 9–11 use the first two.
+Ways of expressing how far a cystatin-informed estimate sits from a creatinine one.
+Section 14 shows three of them against the same outcome; Sections 9–11 use the first two.
 
 | Variable | Definition | Scale | Used by |
 |---|---|---|---|
 | `egfr_ratio` | `CKDEPIcysindex / CKDEPIcr21index` | scale-invariant (the BSA factor cancels) | Section 9 |
-| `egfr_diff` | `CKDEPIcysindex − CKDEPIcr21index` | **indexed**, mL/min/1.73 m² — a difference is *not* scale-invariant, so the scale matters | Section 10; Section 14 Sensitivity 1 |
-| `egfr_pctdiff` | `(CKDEPIcysindex − CKDEPIcr21index) / CKDEPIcr21index × 100` | scale-invariant | Section 11; Section 14 primary |
+| `egfr_diff` | `CKDEPIcysindex − CKDEPIcr21index` | **indexed**, mL/min/1.73 m² — a difference is *not* scale-invariant, so the scale matters | Section 10; Section 14 Sensitivity 1 (non-EKFC panels) |
+| `egfr_pctdiff` | `(CKDEPIcysindex − CKDEPIcr21index) / CKDEPIcr21index × 100` | scale-invariant | Section 11; Section 14 primary (non-EKFC panels) |
+| `egfr_diff_ekfc` | `EKFCcysindex − EKFCcrindex` | **indexed**, mL/min/1.73 m², as `egfr_diff` | Section 14 Sensitivity 1, EKFC panels |
+| `egfr_pctdiff_ekfc` | `(EKFCcysindex − EKFCcrindex) / EKFCcrindex × 100` | scale-invariant | Section 14 primary, EKFC panels |
 | `egfr_pctdiff_cg` | `(CKDEPIcrcys21non_index − CGnon_index) / CGnon_index × 100` | **absolute mL/min** (actual BSA), as specified | Section 14 Sensitivity 2; the grant figures |
+
+The `_ekfc` pair is the same construction as `egfr_diff` / `egfr_pctdiff` with the EKFC
+equations substituted, so that a panel testing an EKFC equation is read against an EKFC
+x axis. It is not interchangeable with the CKD-EPI version: r = 0.92, but the percentage
+index runs about 10 points less negative (median −5.5 % vs −16.0 %).
 
 `egfr_pctdiff` and `egfr_pctdiff_cg` are both percentages but they are **not** the same
 quantity: the first compares CKD-EPI Cys 2012 with CKD-EPI Cr 2021, the second compares
@@ -1624,6 +1668,15 @@ index/non-index × over/under (**32 plots total**; interpret the CKD-EPI Cys 201
 with care — the x-axis difference is built from them). As with the ratio, creatinine-equation overdose curves *fall* as the
 difference rises while cystatin-equation curves *rise*.
 
+::: {.callout-note}
+## This set is not family-matched
+
+All 8 panels here use the **CKD-EPI** pair on the x axis, including the three EKFC panels.
+[§14](#carboplatin-20-plots) matches the x axis to the equation family instead (EKFC panels get
+EKFC Cys 2023 − EKFC Cr 2021), so the EKFC panels of the two sections are not directly
+comparable. Say the word and this set will be matched the same way.
+:::
+
 ## Indexed GFR (mL/min/1.73 m²)
 
 ### Overdose
@@ -1684,6 +1737,15 @@ index (**[−60, 30]**, 98.3 % of patients).
 Per scale: the 8-equation × 5-drug LOESS panels for over- and under-dose. The carboplatin
 ±20 % overlay that used to sit here now lives in
 **[§14 Carboplatin 20 % plots](#carboplatin-20-plots)**, alongside the other three frailty markers.
+
+::: {.callout-note}
+## This set is not family-matched
+
+All 8 panels here use the **CKD-EPI** pair on the x axis, including the three EKFC panels.
+[§14](#carboplatin-20-plots) matches the x axis to the equation family instead (EKFC panels get
+EKFC Cys 2023 − EKFC Cr 2021), so the EKFC panels of the two sections are not directly
+comparable. Say the word and this set will be matched the same way.
+:::
 
 ## Indexed GFR (mL/min/1.73 m²)
 
@@ -2001,37 +2063,55 @@ The eGFR difference is then repeated under **two alternative definitions** (sens
 analyses). Only the x axis changes: same cohort, same outcome, same construction, so the three
 sets are read side by side.
 
+In every Cys-minus-Cr set the x axis is built from **the same equation family as the equation
+being tested**: CKD-EPI Cys 2012 − CKD-EPI Cr 2021 on the five CKD-EPI / Cockcroft-Gault
+panels, EKFC Cys 2023 − EKFC Cr 2021 on the three EKFC panels. Previously every panel used the
+CKD-EPI pair, which left the three EKFC panels reading an EKFC dosing decision against a
+CKD-EPI x axis.
+
 ## eGFR % difference  (whole 1,200 cohort)
 
-**Primary definition** — (CKD-EPI Cys 2012 − CKD-EPI Cr 2021) / CKD-EPI Cr 2021, as a
-percentage. Scale-invariant: the BSA factor cancels, so indexed and actual-BSA values are
-identical.
+**Primary definition** — 100 × (eGFR~cys~ − eGFR~cr~) / eGFR~cr~, computed **within equation
+family**: CKD-EPI Cys 2012 and CKD-EPI Cr 2021 for the CKD-EPI, 4-marker and Cockcroft-Gault
+panels, EKFC Cys 2023 and EKFC Cr 2021 for the three EKFC panels. Scale-invariant either way:
+the BSA factor cancels, so indexed and actual-BSA values are identical.
+
+The two indices are strongly but not tightly related (r = 0.92) and the EKFC one is shifted —
+median −5.5 % against −16.0 % — so the x axis is **not** a relabelling of the same panel. On the
+matched axis the EKFC Cr curve is steeper: at a −30 % difference it reads ≈24 % overdosed,
+against ≈13 % on the CKD-EPI axis. Window and ticks follow the shift (−50 to +40 %, 10-point
+ticks), holding 98.6 % of the cohort.
 
 ```{r}
 #| label: carbo20-egfrdiff
 #| results: asis
 #| fig-width: 7.5
 #| fig-height: 4.4
-emit_plots(lapply(LOESS_EQS, function(eq) overlay_plot(cl_nonindex, eq)), "carbo20-egfrdiff")
+emit_plots(lapply(LOESS_EQS, function(eq) {
+  s <- pctd_spec(eq)   # EKFC panels get the EKFC pair; see the chunk above
+  overlay_plot(cl_nonindex, eq, xvar = s$xvar, xlab = s$xlab, xlim = s$xlim)
+}), "carbo20-egfrdiff")
 ```
 
 ## Sensitivity 1 — absolute eGFR difference  (Cys − Cr)
 
-**CKD-EPI Cys 2012 − CKD-EPI Cr 2021**, in mL/min/1.73 m² — the same discordance left
-unscaled instead of divided by the creatinine estimate. Unlike the percentage version this one
-is **not** scale-invariant, so it is taken on the indexed scale, the conventional way to read a
-difference between two equations.
+**eGFR~cys~ − eGFR~cr~**, in mL/min/1.73 m² — the primary index left unscaled instead of
+divided by the creatinine estimate, and matched to the equation family the same way (CKD-EPI
+Cys 2012 − Cr 2021, or EKFC Cys 2023 − Cr 2021 on the EKFC panels). Unlike the percentage
+version this one is **not** scale-invariant, so it is taken on the indexed scale, the
+conventional way to read a difference between two equations.
 
 ```{r}
 #| label: carbo20-sens-absdiff
 #| results: asis
 #| fig-width: 7.5
 #| fig-height: 4.4
-emit_plots(lapply(LOESS_EQS, function(eq)
-  overlay_plot(cl_nonindex, eq, xvar = "egfr_diff", xlab = DIFF_XLAB, xlim = DIFF_XLIM,
+emit_plots(lapply(LOESS_EQS, function(eq) {
+  s <- diff_spec(eq)
+  overlay_plot(cl_nonindex, eq, xvar = s$xvar, xlab = s$xlab, xlim = s$xlim,
                binw = 5, pct_axis = FALSE,
-               xscale = tick_x(DIFF_BREAKS, pct = FALSE))),
-  "carbo20-sens-absdiff")
+               xscale = tick_x(DIFF_BREAKS, pct = FALSE))
+}), "carbo20-sens-absdiff")
 ```
 
 ## Sensitivity 2 — eGFR % difference against Cockcroft-Gault
@@ -2053,12 +2133,20 @@ emit_plots(lapply(LOESS_EQS, function(eq)
 ```
 
 ::: {.callout-note}
-## Reading the two creatinine panels in Sensitivity 2
+## Which panels are partly self-referential
 
-Sensitivity 2 measures eGFR~cr-cys~ against Cockcroft-Gault, so the **Cockcroft-Gault** panel and,
-to a lesser degree, the **CKD-EPI Cr-Cys 2021** panel are partly self-referential — the equation
-being tested also defines the x axis. The same caveat applies to the CKD-EPI Cys 2012 and
-CKD-EPI Cr 2021 panels in the primary and Sensitivity 1 sets.
+**Primary and Sensitivity 1.** Matching the x axis to the equation family means the equation
+being tested now helps define its own x axis on the single-marker panels — CKD-EPI Cys 2012 and
+CKD-EPI Cr 2021 against the CKD-EPI difference, EKFC Cys 2023 and EKFC Cr 2021 against the EKFC
+difference — and partly on the two combined panels, which contain both markers. That is the
+price of the match: before it, the EKFC panels were free of self-reference but were being read
+against a CKD-EPI yardstick. The caveat is now symmetric across the eight panels rather than
+falling on four of them, which is the more defensible of the two.
+
+**Sensitivity 2** measures eGFR~cr-cys~ against Cockcroft-Gault on every panel, so the
+**Cockcroft-Gault** panel and, to a lesser degree, the **CKD-EPI Cr-Cys 2021** panel are partly
+self-referential there. This set is deliberately *not* family-matched: Cockcroft-Gault has no
+cystatin form, so there is no EKFC version of the index to match to.
 :::
 
 ## ECOG performance status  (whole 1,200 cohort)
