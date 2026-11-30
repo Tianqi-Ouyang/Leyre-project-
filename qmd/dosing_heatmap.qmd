@@ -209,7 +209,8 @@ dat <- raw %>%
     # (median -5.5 % vs -16.0 %), so this is not a relabelling: it moves the
     # curve along the axis. Scale-invariant for the same reason as above.
     egfr_pctdiff_ekfc = (EKFCcysindex - EKFCcrindex) / EKFCcrindex * 100,
-    egfr_diff_ekfc    = EKFCcysindex - EKFCcrindex
+    egfr_diff_ekfc    = EKFCcysindex - EKFCcrindex,
+    egfr_ratio_ekfc   = EKFCcysindex / EKFCcrindex
   )
 
 # Body-composition subset (465 patients, matched on `protocol`). Adds a Prado
@@ -309,7 +310,7 @@ build_class_long <- function(scale = c("index", "nonindex"), data = dat) {
   mgfr <- data[[MGFR[[scale]]]]
   base <- dplyr::select(data, sex, bmi_grp, met_grp, age_grp, ecog_grp, fried_grp,
                         egfr_ratio, egfr_diff, egfr_pctdiff, egfr_pctdiff_cg,
-                        egfr_pctdiff_ekfc, egfr_diff_ekfc,
+                        egfr_pctdiff_ekfc, egfr_diff_ekfc, egfr_ratio_ekfc,
                         sarc_grp, muscle_z,
                         cachexia_grp, asgppp_grp)
   base$mgfr_x <- mgfr   # scale-appropriate measured GFR, for the mGFR-on-x LOESS set
@@ -760,6 +761,24 @@ pctd_spec <- function(eq) {
 diff_spec <- function(eq) {
   if (eq %in% EKFC_EQS) list(xvar = "egfr_diff_ekfc", xlab = DIFF_EK_XLAB, xlim = DIFF_EK_XLIM)
   else                  list(xvar = "egfr_diff",      xlab = DIFF_XLAB,    xlim = DIFF_XLIM)
+}
+# Ratio twin, for Section 9. The EKFC ratio sits about 0.105 higher (median
+# 0.945 vs 0.840) -- the same shift as the % difference, since ratio = 1 +
+# pctdiff/100 -- so the window moves by 0.1 and keeps its span: [0.5, 1.5]
+# holds 99.1 % of patients, against the CKD-EPI window's 99.1 % at [0.4, 1.4].
+RATIO_XLAB    <- "eGFR ratio  (CKD-EPI Cys 2012 / Cr 2021)"
+RATIO_XLIM    <- c(0.4, 1.4)
+RATIO_EK_XLAB <- "eGFR ratio  (EKFC Cys 2023 / EKFC Cr 2021)"
+RATIO_EK_XLIM <- c(0.5, 1.5)
+ratio_spec <- function(eq) {
+  if (eq %in% EKFC_EQS) list(xvar = "egfr_ratio_ekfc", xlab = RATIO_EK_XLAB, xlim = RATIO_EK_XLIM)
+  else                  list(xvar = "egfr_ratio",      xlab = RATIO_XLAB,    xlim = RATIO_XLIM)
+}
+# One LOESS panel with its x axis chosen by `spec` -- the whole of the
+# family-matching for Sections 9, 10 and 11.
+loess_spec_plot <- function(cl, eq, direction, spec, pctd_axis = FALSE) {
+  s <- spec(eq)
+  loess_plot(cl, eq, direction, s$xvar, s$xlab, s$xlim, pctd_axis = pctd_axis)
 }
 # Overdose curve superimposed on the cohort distribution — the Grant page's
 # Figure 3, generalised to any equation. Carboplatin ±20 % overdose LOESS (black,
@@ -1632,16 +1651,17 @@ Section 14 shows three of them against the same outcome; Sections 9–11 use the
 
 | Variable | Definition | Scale | Used by |
 |---|---|---|---|
-| `egfr_ratio` | `CKDEPIcysindex / CKDEPIcr21index` | scale-invariant (the BSA factor cancels) | Section 9 |
-| `egfr_diff` | `CKDEPIcysindex − CKDEPIcr21index` | **indexed**, mL/min/1.73 m² — a difference is *not* scale-invariant, so the scale matters | Section 10; Section 14 Sensitivity 1 (non-EKFC panels) |
-| `egfr_pctdiff` | `(CKDEPIcysindex − CKDEPIcr21index) / CKDEPIcr21index × 100` | scale-invariant | Section 11; Section 14 primary (non-EKFC panels) |
-| `egfr_diff_ekfc` | `EKFCcysindex − EKFCcrindex` | **indexed**, mL/min/1.73 m², as `egfr_diff` | Section 14 Sensitivity 1, EKFC panels |
-| `egfr_pctdiff_ekfc` | `(EKFCcysindex − EKFCcrindex) / EKFCcrindex × 100` | scale-invariant | Section 14 primary, EKFC panels |
+| `egfr_ratio` | `CKDEPIcysindex / CKDEPIcr21index` | scale-invariant (the BSA factor cancels) | Section 9, non-EKFC panels |
+| `egfr_ratio_ekfc` | `EKFCcysindex / EKFCcrindex` | scale-invariant, as `egfr_ratio` | Section 9, EKFC panels |
+| `egfr_diff` | `CKDEPIcysindex − CKDEPIcr21index` | **indexed**, mL/min/1.73 m² — a difference is *not* scale-invariant, so the scale matters | Sections 10 and 14 Sensitivity 1, non-EKFC panels |
+| `egfr_pctdiff` | `(CKDEPIcysindex − CKDEPIcr21index) / CKDEPIcr21index × 100` | scale-invariant | Sections 11 and 14 primary, non-EKFC panels |
+| `egfr_diff_ekfc` | `EKFCcysindex − EKFCcrindex` | **indexed**, mL/min/1.73 m², as `egfr_diff` | Sections 10 and 14 Sensitivity 1, EKFC panels |
+| `egfr_pctdiff_ekfc` | `(EKFCcysindex − EKFCcrindex) / EKFCcrindex × 100` | scale-invariant | Sections 11 and 14 primary, EKFC panels |
 | `egfr_pctdiff_cg` | `(CKDEPIcrcys21non_index − CGnon_index) / CGnon_index × 100` | **absolute mL/min** (actual BSA), as specified | Section 14 Sensitivity 2; the grant figures |
 
-The `_ekfc` pair is the same construction as `egfr_diff` / `egfr_pctdiff` with the EKFC
-equations substituted, so that a panel testing an EKFC equation is read against an EKFC
-x axis. It is not interchangeable with the CKD-EPI version: r = 0.92, but the percentage
+The `_ekfc` variables are the same constructions with the EKFC equations substituted, so that a
+panel testing an EKFC equation is read against an EKFC x axis. Sections 9, 10, 11 and 14 all
+choose between the two by equation family. It is not interchangeable with the CKD-EPI version: r = 0.92, but the percentage
 index runs about 10 points less negative (median −5.5 % vs −16.0 %).
 
 `egfr_pctdiff` and `egfr_pctdiff_cg` are both percentages but they are **not** the same
@@ -1798,12 +1818,12 @@ emit_scale(cl_nonindex_465, "cont", "nonindex", "Non-indexed GFR (absolute mL/mi
 
 For each of the **8 eGFR equations**, a **LOESS smooth** of the probability that the equation
 **over-** (or **under-) doses** relative to measured GFR (mGFR), as a function of the patient's
-**eGFR ratio = CKD-EPI Cys (2012) ⁄ CKD-EPI Cr (2021)** (ratio of two eGFRs, so BSA cancels and the
-value is the same on either scale). **One plot per equation**, with the **5 drugs overlaid** as
+**eGFR ratio = eGFR~cys~ ⁄ eGFR~cr~** of that panel's own equation family (ratio of two eGFRs, so
+BSA cancels and the value is the same on either scale). **One plot per equation**, with the **5 drugs overlaid** as
 colour-coded curves (shaded band = ± 95 % CI), arranged in four subsections —
 **Indexed → Overdose / Underdose** and **Non-indexed → Overdose / Underdose** (**32 plots total**).
-*Interpret the **CKD-EPI Cys 2012** and **CKD-EPI Cr 2021** panels with care — the x-axis ratio is
-built from those two equations, so those panels are partly self-referential.*
+*The x-axis ratio is built from the same family as the equation on test, so each single-marker
+panel is partly self-referential — see the note below.*
 Same OncoGFR cohort (N = 1,200). The two equation families **mirror each other**: a **low** ratio
 (cystatin-eGFR below creatinine-eGFR — e.g. low muscle mass, where creatinine reads function
 falsely high) makes **creatinine-based** equations overdose, whereas a **high** ratio (cystatin-eGFR
@@ -1811,6 +1831,22 @@ above creatinine-eGFR) makes **cystatin-based** equations overdose. So creatinin
 curves *fall* as the ratio rises while
 cystatin-equation curves *rise* — exactly what makes this eGFR ratio a useful discriminating biomarker
 (underdose curves are the mirror image).
+
+::: {.callout-note}
+## The x axis is matched to the equation family
+
+Each panel's x axis is built from the **same family as the equation on test**: CKD-EPI Cys 2012
+against CKD-EPI Cr 2021 on the CKD-EPI, 4-marker and Cockcroft-Gault panels, EKFC Cys 2023
+against EKFC Cr 2021 on the three EKFC panels. Before this, every panel used the CKD-EPI pair,
+so an EKFC dosing decision was being read against a CKD-EPI x axis. The two indices correlate at
+r = 0.92 but are not interchangeable — the EKFC one runs about 10 points less negative — so the
+EKFC curves sit in a different place on the axis than they used to. The window and ticks move
+with the index; [Section 14](#carboplatin-20-plots) is matched the same way.
+
+The cost of matching is that the single-marker panels now help define their own x axis on both
+sides, not just the CKD-EPI ones. That caveat is the same for all eight panels rather than
+falling on half of them.
+:::
 
 ## Indexed GFR (mL/min/1.73 m²)
 
@@ -1821,7 +1857,7 @@ cystatin-equation curves *rise* — exactly what makes this eGFR ratio a useful 
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Overdose")), "loess-idx-over")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_index, eq, "Overdose", ratio_spec)), "loess-idx-over")
 ```
 
 ### Underdose
@@ -1831,7 +1867,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Overdose")),
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Underdose")), "loess-idx-under")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_index, eq, "Underdose", ratio_spec)), "loess-idx-under")
 ```
 
 ## Non-indexed GFR (absolute mL/min)
@@ -1843,7 +1879,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Underdose"))
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Overdose")), "loess-nix-over")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_nonindex, eq, "Overdose", ratio_spec)), "loess-nix-over")
 ```
 
 ### Underdose
@@ -1853,26 +1889,33 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Overdose"
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Underdose")), "loess-nix-under")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_nonindex, eq, "Underdose", ratio_spec)), "loess-nix-under")
 ```
 
 
 # 10 LOESS (difference) — over/under-dose probability vs eGFR difference (Cys − Cr)
 
-Identical to the LOESS section above, but the x-axis is the **eGFR difference = CKD-EPI Cys (2012)
-− CKD-EPI Cr (2021)** (mL/min/1.73 m²) instead of the ratio. Negative = cystatin-eGFR below
+Identical to the LOESS section above, but the x-axis is the **eGFR difference = eGFR~cys~ −
+eGFR~cr~** (mL/min/1.73 m², same family as the equation on test) instead of the ratio. Negative = cystatin-eGFR below
 creatinine-eGFR (creatinine reads function higher). All **8 equations**, 5 drugs overlaid,
-index/non-index × over/under (**32 plots total**; interpret the CKD-EPI Cys 2012 and Cr 2021 panels
-with care — the x-axis difference is built from them). As with the ratio, creatinine-equation overdose curves *fall* as the
+index/non-index × over/under (**32 plots total**; interpret each single-marker panel with care —
+the x-axis difference is built from it). As with the ratio, creatinine-equation overdose curves *fall* as the
 difference rises while cystatin-equation curves *rise*.
 
 ::: {.callout-note}
-## This set is not family-matched
+## The x axis is matched to the equation family
 
-All 8 panels here use the **CKD-EPI** pair on the x axis, including the three EKFC panels.
-[§14](#carboplatin-20-plots) matches the x axis to the equation family instead (EKFC panels get
-EKFC Cys 2023 − EKFC Cr 2021), so the EKFC panels of the two sections are not directly
-comparable. Say the word and this set will be matched the same way.
+Each panel's x axis is built from the **same family as the equation on test**: CKD-EPI Cys 2012
+against CKD-EPI Cr 2021 on the CKD-EPI, 4-marker and Cockcroft-Gault panels, EKFC Cys 2023
+against EKFC Cr 2021 on the three EKFC panels. Before this, every panel used the CKD-EPI pair,
+so an EKFC dosing decision was being read against a CKD-EPI x axis. The two indices correlate at
+r = 0.92 but are not interchangeable — the EKFC one runs about 10 points less negative — so the
+EKFC curves sit in a different place on the axis than they used to. The window and ticks move
+with the index; [Section 14](#carboplatin-20-plots) is matched the same way.
+
+The cost of matching is that the single-marker panels now help define their own x axis on both
+sides, not just the CKD-EPI ones. That caveat is the same for all eight panels rather than
+falling on half of them.
 :::
 
 ## Indexed GFR (mL/min/1.73 m²)
@@ -1884,7 +1927,7 @@ comparable. Say the word and this set will be matched the same way.
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Overdose", "egfr_diff", DIFF_XLAB, DIFF_XLIM)), "loessd-idx-over")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_index, eq, "Overdose", diff_spec)), "loessd-idx-over")
 ```
 
 ### Underdose
@@ -1894,7 +1937,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Overdose", "
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Underdose", "egfr_diff", DIFF_XLAB, DIFF_XLIM)), "loessd-idx-under")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_index, eq, "Underdose", diff_spec)), "loessd-idx-under")
 ```
 
 ## Non-indexed GFR (absolute mL/min)
@@ -1906,7 +1949,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Underdose", 
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Overdose", "egfr_diff", DIFF_XLAB, DIFF_XLIM)), "loessd-nix-over")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_nonindex, eq, "Overdose", diff_spec)), "loessd-nix-over")
 ```
 
 ### Underdose
@@ -1916,33 +1959,41 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Overdose"
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Underdose", "egfr_diff", DIFF_XLAB, DIFF_XLIM)), "loessd-nix-under")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_nonindex, eq, "Underdose", diff_spec)), "loessd-nix-under")
 ```
 
 
 # 11 LOESS (% difference) — over/under-dose probability vs eGFR % difference
 
-Third LOESS set: the x-axis is the **% difference = (eGFR_Cys − eGFR_Cr) ⁄ eGFR_Cr × 100**
-(CKD-EPI Cys 2012 vs Cr 2021). It is a ratio of two eGFRs, so it is **scale-invariant**. **Positive**
+Third LOESS set: the x-axis is the **% difference = (eGFR~cys~ − eGFR~cr~) ⁄ eGFR~cr~ × 100**,
+again from the panel's own equation family. It is a ratio of two eGFRs, so it is **scale-invariant**. **Positive**
 = cystatin-eGFR above creatinine-eGFR (cystatin reads function higher). Because a higher %
 difference means cystatin reads GFR higher, **creatinine-equation overdose curves fall** as the
 % difference increases while cystatin-equation curves rise — matching the ratio version. The
-CKD-EPI Cys 2012 and Cr 2021 panels are partly self-referential (they define the x-axis).
+Each single-marker panel is partly self-referential (it helps define its own x-axis).
 
-The axis treatment is the Grant page's — **10-point ticks** — with the window sized to this
-index (**[−60, 30]**, 98.3 % of patients).
+The axis treatment is the Grant page's — **10-point ticks** — with the window sized to each
+index: **[−60, 30]** for the CKD-EPI pair (98.3 % of patients) and **[−50, 40]** for the EKFC
+pair (98.6 %).
 
 Per scale: the 8-equation × 5-drug LOESS panels for over- and under-dose. The carboplatin
 ±20 % overlay that used to sit here now lives in
 **[§14 Carboplatin 20 % plots](#carboplatin-20-plots)**, alongside the other three frailty markers.
 
 ::: {.callout-note}
-## This set is not family-matched
+## The x axis is matched to the equation family
 
-All 8 panels here use the **CKD-EPI** pair on the x axis, including the three EKFC panels.
-[§14](#carboplatin-20-plots) matches the x axis to the equation family instead (EKFC panels get
-EKFC Cys 2023 − EKFC Cr 2021), so the EKFC panels of the two sections are not directly
-comparable. Say the word and this set will be matched the same way.
+Each panel's x axis is built from the **same family as the equation on test**: CKD-EPI Cys 2012
+against CKD-EPI Cr 2021 on the CKD-EPI, 4-marker and Cockcroft-Gault panels, EKFC Cys 2023
+against EKFC Cr 2021 on the three EKFC panels. Before this, every panel used the CKD-EPI pair,
+so an EKFC dosing decision was being read against a CKD-EPI x axis. The two indices correlate at
+r = 0.92 but are not interchangeable — the EKFC one runs about 10 points less negative — so the
+EKFC curves sit in a different place on the axis than they used to. The window and ticks move
+with the index; [Section 14](#carboplatin-20-plots) is matched the same way.
+
+The cost of matching is that the single-marker panels now help define their own x axis on both
+sides, not just the CKD-EPI ones. That caveat is the same for all eight panels rather than
+falling on half of them.
 :::
 
 ## Indexed GFR (mL/min/1.73 m²)
@@ -1954,7 +2005,7 @@ comparable. Say the word and this set will be matched the same way.
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Overdose", "egfr_pctdiff", PCTD_XLAB, PCTD_XLIM, pctd_axis = TRUE)), "loessp-idx-over")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_index, eq, "Overdose", pctd_spec, pctd_axis = TRUE)), "loessp-idx-over")
 ```
 
 ### Underdose
@@ -1964,7 +2015,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Overdose", "
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Underdose", "egfr_pctdiff", PCTD_XLAB, PCTD_XLIM, pctd_axis = TRUE)), "loessp-idx-under")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_index, eq, "Underdose", pctd_spec, pctd_axis = TRUE)), "loessp-idx-under")
 ```
 
 ## Non-indexed GFR (absolute mL/min)
@@ -1976,7 +2027,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_index, eq, "Underdose", 
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Overdose", "egfr_pctdiff", PCTD_XLAB, PCTD_XLIM, pctd_axis = TRUE)), "loessp-nix-over")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_nonindex, eq, "Overdose", pctd_spec, pctd_axis = TRUE)), "loessp-nix-over")
 ```
 
 ### Underdose
@@ -1986,7 +2037,7 @@ emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Overdose"
 #| results: asis
 #| fig-width: 7
 #| fig-height: 4
-emit_plots(lapply(LOESS_EQS, function(eq) loess_plot(cl_nonindex, eq, "Underdose", "egfr_pctdiff", PCTD_XLAB, PCTD_XLIM, pctd_axis = TRUE)), "loessp-nix-under")
+emit_plots(lapply(LOESS_EQS, function(eq) loess_spec_plot(cl_nonindex, eq, "Underdose", pctd_spec, pctd_axis = TRUE)), "loessp-nix-under")
 ```
 
 
@@ -2263,9 +2314,11 @@ sets are read side by side.
 
 In every Cys-minus-Cr set the x axis is built from **the same equation family as the equation
 being tested**: CKD-EPI Cys 2012 − CKD-EPI Cr 2021 on the five CKD-EPI / Cockcroft-Gault
-panels, EKFC Cys 2023 − EKFC Cr 2021 on the three EKFC panels. Previously every panel used the
-CKD-EPI pair, which left the three EKFC panels reading an EKFC dosing decision against a
-CKD-EPI x axis.
+panels, EKFC Cys 2023 − EKFC Cr 2021 on the three EKFC panels. Sections
+[9](#loess-overunder-dose-probability-vs-egfr-ratio-cys-cr),
+[10](#loess-difference-overunder-dose-probability-vs-egfr-difference-cys-cr) and
+[11](#loess-difference-overunder-dose-probability-vs-egfr-difference) are matched the same way,
+so the EKFC panels are comparable across all four.
 
 ## eGFR % difference  (whole 1,200 cohort)
 
