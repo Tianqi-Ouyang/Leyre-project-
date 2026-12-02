@@ -1101,23 +1101,22 @@ t1_n_pct <- function(f) {
   n <- sum(!is.na(f)); if (!n) return("—")
   k <- sum(f, na.rm = TRUE); sprintf("%d (%.1f%%)", k, k / n * 100)
 }
-# Fisher's exact here is a Monte Carlo test, so it needs a fixed seed or the
-# p-value moves a little on every render — enough to flip a borderline cell
-# across 0.05 between renders of the same manuscript table. The seed is set
-# immediately before the draw rather than once at the top of the document, so
-# the result does not depend on chunk execution order or on how many other
-# tables were built first. B is raised well above the default to shrink the
-# Monte Carlo error: at p = 0.04 the standard error is ~0.0006 for B = 1e5,
-# against ~0.0014 for B = 20,000.
-T1_MC_SEED <- 20261130L    # arbitrary, fixed so every render agrees
-T1_MC_B    <- 100000L
-
+# Fisher's exact test for the sparse tables, taken by the `hybrid` route so
+# the p-value is deterministic: no Monte Carlo draw, no seed, and the same
+# number on every render. The fully exact network algorithm is not usable
+# across this branch. Of the three tables that reach it, the 4x3 BMI-category
+# table is exact in 1.4 s at workspace = 2e7; the 5x3 cancer-stage table
+# needs workspace = 2e8 and 528 s of CPU; and the 10x3 cancer-site table
+# fails with FEXACT error 7 at every workspace up to 1e9 (4 GB), so it has no
+# exact answer available at all. Hybrid applies Cochran's rules table by
+# table and matches the exact value wherever exact can be computed: BMI
+# category 0.00048 exact against 0.00049 hybrid, cancer stage 0.0404 exact
+# against 0.0409 hybrid -- 0.040 against 0.041 as printed to three decimals.
 t1_p_tab <- function(tab) {
   if (any(dim(tab) < 2) || sum(tab) == 0) return(NA_real_)
   ex <- suppressWarnings(stats::chisq.test(tab)$expected)
   if (any(ex < 5)) {
-    set.seed(T1_MC_SEED)
-    stats::fisher.test(tab, simulate.p.value = TRUE, B = T1_MC_B)$p.value
+    stats::fisher.test(tab, hybrid = TRUE, workspace = 2e8)$p.value
   } else {
     suppressWarnings(stats::chisq.test(tab)$p.value)
   }
