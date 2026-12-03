@@ -1362,15 +1362,19 @@ senke_tab <- function(eq, scale, drug, data = dat) {
   # column j by nco[j]; plain `cnt / nco` would recycle down the columns and
   # silently give row percentages instead.
   pct  <- sweep(cnt, 2, ifelse(nco == 0, NA_real_, nco), "/") * 100
+  nro  <- rowSums(cnt)           # n per estimated-GFR band
   keys <- paste0("t", d$levels)
   # Row labels name the eGFR side, column headers the mGFR side, so a cell can
-  # be read without tracing back to which axis is which.
-  disp <- tibble::tibble(eg = sprintf("%s\n(eGFR %s)", d$band, d$thr))
+  # be read without tracing back to which axis is which. Each carries its own
+  # n: the row n is how many patients the equation puts in that band, the
+  # column n is the denominator of that column's percentages.
+  disp <- tibble::tibble(eg = sprintf("%s\n(eGFR %s) n=%s", d$band, d$thr,
+                                      format(nro, big.mark = ",", trim = TRUE)))
   for (j in seq_along(d$levels))
     disp[[keys[j]]] <- ifelse(is.na(pct[, j]), "—",
                               sprintf("%d (%.1f%%)", cnt[, j], pct[, j]))
   list(disp = disp, keys = keys, drug = d, pct = pct, cnt = cnt, nco = nco,
-       nro = rowSums(cnt), total = length(te),
+       nro = nro, total = length(te),
        conc  = mean(te == tr) * 100,
        over  = mean(te >  tr) * 100,
        under = mean(te <  tr) * 100)
@@ -1389,7 +1393,8 @@ senke_ft <- function(res, title, unit, shade = c("none", "diag", "all")) {
   ft <- flextable::flextable(res$disp, col_keys = c("eg", keys))
   ft <- flextable::set_header_labels(ft, values = c(
     list(eg = paste0("Dose prescribed by estimated GFR ", unit)),
-    stats::setNames(as.list(sprintf("%s\n(mGFR %s)", d$band, d$thr)), keys)))
+    stats::setNames(as.list(sprintf("%s\n(mGFR %s) n=%s", d$band, d$thr,
+        format(res$nco, big.mark = ",", trim = TRUE))), keys)))
   ft <- flextable::add_header_row(ft, top = TRUE,
          values = c("", paste0("Dose dictated by measured GFR ", unit,
                                " — n (column %)")),
@@ -2711,8 +2716,10 @@ instead of measured GFR, how often would the patient land in a different band?
 
 Each table is **one drug × one equation × one GFR scale**. The **dose dictated by measured GFR
 runs along the top**; the **dose prescribed by estimated GFR runs down the left**. Both axes carry
-their own threshold, `(mGFR …)` across the top and `(eGFR …)` down the side, so a cell can be read
-without tracing back to which axis is which. Cells are *n (column %)*, so each **column** sums to
+their own threshold and their own n, `(mGFR …) n=` across the top and `(eGFR …) n=` down the
+side, so a cell can be read without tracing back to which axis is which. The column n is the
+denominator of that column's percentages; the row n is how many patients the equation puts in that
+band. Cells are *n (column %)*, so each **column** sums to
 100 % and reads downward as "of the patients who truly need this dose, where would the equation put
 them?" The diagonal is agreement; everything off it is a patient the equation would dose
 differently from the gold standard.
@@ -2725,8 +2732,8 @@ error goes:
 - **Below the diagonal and to the left** — the equation gives **less** drug than measured GFR
   allows (underdose).
 
-There are no row or column totals: the one number they carried was the grand N, and that is on the
-line printed under each table together with the concordant, overdosed and underdosed shares.
+There is no separate totals row or column: each band label carries its own n, and the grand N is on
+the line printed under each table together with the concordant, overdosed and underdosed shares.
 
 **Which drugs, and whose bands.** Bands come from `dose_tier_final()` — the `final_chemos.docx` rule set that
 **[Section 15](#final-heatmap-plots)** already uses, so the two sections cannot disagree about
