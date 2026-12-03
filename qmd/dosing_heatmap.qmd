@@ -1311,6 +1311,22 @@ invisible(lapply(SENKE_DRUGS, function(d) {
          paste(seen, collapse = ", "), call. = FALSE)
 }))
 
+# Band reference table for Section 18, built from SENKE_DRUGS so it can never
+# drift from dose_tier_final(). Markdown rather than a flextable: it is a
+# reference list, not a result, so it needs no Word download. "<" is
+# backslash-escaped so pandoc does not read "<40" as the start of a tag.
+senke_band_md <- function() {
+  esc <- function(x) gsub("<", "\\\\<", x)
+  cat("\n\n| Drug | GFR (mL/min) | Dose |\n|---|---|---|\n")
+  for (d in SENKE_DRUGS) {
+    for (i in seq_along(d$levels))
+      cat(sprintf("| %s | %s | %s |\n",
+                  if (i == 1) paste0("**", d$lab, "**") else "",
+                  esc(d$thr[i]), d$band[i]))
+  }
+  cat("\n\n")
+}
+
 # The two GFR scales, with the unit string that goes into both header lines.
 SENKE_SCALES <- list(
   list(id = "nonindex", lab = "BSA-adjusted — absolute GFR (mL/min)",
@@ -2716,11 +2732,18 @@ line printed under each table together with the concordant, overdosed and underd
 **[Section 15](#final-heatmap-plots)** already uses, so the two sections cannot disagree about
 where a patient falls. Section 15 carries the full rule table. Two notes on the drug list:
 
-- **Cisplatin** is not in that document and keeps this project's own rule (≥ 60 full dose, 50 to
-  < 60 a 25 % reduction, 40 to < 50 a 50 % reduction, < 40 avoid), unchanged from every earlier
-  section on this page.
+- **Cisplatin** is not in that document and keeps this project's own rule, unchanged from every
+  earlier section on this page.
 - **Carboplatin is not here.** It is dosed to a target AUC by the Calvert formula, so it has no
   threshold bands to cross-tabulate. Its over- and under-dosing is in Sections 5–8 and 14 instead.
+
+The bands themselves, exactly as the tables below apply them:
+
+```{r}
+#| label: senke-bands
+#| results: asis
+senke_band_md()
+```
 
 The lowest band is not always "avoid": for **etoposide** it is a 50 % dose and for **melphalan**
 it is 140 mg/m². A patient moving into the lowest band is therefore not always being told to stop
