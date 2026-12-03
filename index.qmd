@@ -19,7 +19,7 @@ Two views of that question:
   panels (three definitions of eGFR difference, each matched to the panel's equation family),
   the manuscript heatmaps, Table 1 for
   the Fried frailty cohort, a binary **≥ 60 full-dose / < 60 avoid** heatmap for every equation,
-  the cisplatin dose-band cross-tabs and the **Sankey** diagrams — measured-GFR band against equation band,
+  the eight-drug dose-band cross-tabs and the **Sankey** diagrams — measured-GFR band against equation band,
   for every equation on both GFR scales.
 - **[Grant figures](https://tianqi-ouyang.github.io/Grant-/qmd/leyre_grant.html)** — a focused cut for the grant: carboplatin only, plotted
   against the eGFR~cr-cys~ / Cockcroft-Gault discordance index, with the cohort distribution
