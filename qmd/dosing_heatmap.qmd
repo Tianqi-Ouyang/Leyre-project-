@@ -1255,17 +1255,34 @@ emit_bin60 <- function(cl, scale, scale_label) {
 }
 
 # ===== SENKE - cisplatin dosing thresholds, mGFR x eGFR cross-tab ==========
-# Rows = the dose measured GFR prescribes, columns = the dose the equation
-# prescribes, so every off-diagonal cell is a patient the equation would dose
-# differently from the gold standard. Bands are dose_tier(., "cisplatin"),
+# Rows = the dose the equation prescribes, columns = the dose measured GFR
+# dictates, so every off-diagonal cell is a patient the equation would dose
+# differently from the gold standard. (Transposed from the original layout at
+# the Section 18 reformat; senke_tab() below states the same orientation.) Bands are dose_tier(., "cisplatin"),
 # already in this file: full dose >=60, -25% 50 to <60, -50% 40 to <50, avoid
 # <40. The brief gives "full dose for GFR >60" with the next band "50-59";
 # >=60 is used so nothing falls in the gap between 59 and 60, matching every
 # other band table here.
 SENKE_LEVELS <- c(3, 2, 1, 0)                     # descending = most drug first
-SENKE_LABS   <- c("3" = "Full dose\n(≥60)",   "2" = "−25% dose\n(50 to <60)",
-                  "1" = "−50% dose\n(40 to <50)", "0" = "Avoid\n(<40)")
+# Written out as "25% dose reduction" rather than "-25% dose": a leading minus
+# in front of a percentage reads as "minus 25 percent OF the dose" to some and
+# "reduced TO 25%" to others (Section 18 wording request).
+SENKE_LABS   <- c("3" = "Full dose\n(≥60)",
+                  "2" = "25% dose reduction\n(50 to <60)",
+                  "1" = "50% dose reduction\n(40 to <50)",
+                  "0" = "Avoid\n(<40)")
 SENKE_KEYS   <- paste0("t", SENKE_LEVELS)
+
+# Cell shading for the two versions of the Section 18 tables. Light enough to
+# keep black text well above any contrast threshold; the diagonal green is the
+# most saturated of the three because agreement is what the eye should find
+# first. Which cell means what follows from both axes running most drug first:
+# cnt[i, j] is eGFR band i against mGFR band j, so i < j (above the diagonal
+# and to the right) is the equation prescribing MORE drug than measured GFR
+# allows, and i > j (below and to the left) is less.
+SENKE_DIAG  <- "#A9E8A3"   # doses line up
+SENKE_OVER  <- "#F8C4C4"   # equation doses higher than measured GFR allows
+SENKE_UNDER <- "#C4DAF8"   # equation doses lower
 
 senke_tab <- function(eq, scale, data = dat) {
   r  <- reg[reg$equation == eq, ]
@@ -1296,30 +1313,43 @@ senke_tab <- function(eq, scale, data = dat) {
        under = mean(te <  tr) * 100)
 }
 
-senke_ft <- function(res, title, unit) {
+# `shade`: "none" plain, "diag" green on the diagonal only (version 1),
+# "all" green diagonal + red overdose + blue underdose (version 2).
+senke_ft <- function(res, title, unit, shade = c("none", "diag", "all")) {
+  shade <- match.arg(shade)
   blk  <- officer::fp_border(color = "black", width = 1.5)
   thin <- officer::fp_border(color = "grey60", width = 0.75)
   nb   <- length(SENKE_LEVELS)
   tot_row <- nb + 1                                   # the Total line
-  ft <- flextable::flextable(res$disp, col_keys = c("eg", SENKE_KEYS, "tot"))
+  # Total sits between the row labels and the dose bands, not at the far right:
+  # col_keys drives the printed order, so `disp` itself is left untouched.
+  ft <- flextable::flextable(res$disp, col_keys = c("eg", "tot", SENKE_KEYS))
   ft <- flextable::set_header_labels(ft, values = c(
     list(eg = paste0("Dose prescribed by\nthe equation (eGFR)\n", unit)),
     stats::setNames(as.list(sprintf("%s\n(n=%d)",
         unname(SENKE_LABS[as.character(SENKE_LEVELS)]), res$nco)), SENKE_KEYS),
     list(tot = "Total")))
   ft <- flextable::add_header_row(ft, top = TRUE,
-         values = c("", paste0("Measured GFR ", unit, " \u2014 dose required, n (column %)"), ""),
-         colwidths = c(1, nb, 1))
+         values = c("", "", paste0("Dose dictated by measured GFR ", unit,
+                                   " \u2014 n (column %)")),
+         colwidths = c(1, 1, nb))
   ft <- flextable::add_header_row(ft, top = TRUE, values = title, colwidths = nb + 2)
-  # No cell shading: these tables are plain black on white, by request. Rows
-  # are eGFR and columns mGFR, both ordered most drug first, so a cell ABOVE
-  # the diagonal is the equation giving MORE drug than measured GFR allows and
-  # one BELOW it is the equation giving less -- stated in the prose instead of
-  # being carried by colour.
+  # Shade the band cells only. The Total column and the Total row stay white:
+  # they are margins, neither agreement nor error.
+  if (shade != "none") {
+    for (i in seq_len(nb)) for (j in seq_len(nb)) {
+      col <- if (i == j)            SENKE_DIAG
+             else if (shade != "all") NA_character_
+             else if (i <  j)       SENKE_OVER
+             else                   SENKE_UNDER
+      if (!is.na(col))
+        ft <- flextable::bg(ft, i = i, j = SENKE_KEYS[j], bg = col, part = "body")
+    }
+  }
   ft <- flextable::bold(ft, j = "eg", part = "body")
   ft <- flextable::bold(ft, i = tot_row, part = "body")
   ft <- flextable::hline(ft, i = nb, border = thin, part = "body")
-  ft <- flextable::align(ft, j = c(SENKE_KEYS, "tot"), align = "center", part = "all")
+  ft <- flextable::align(ft, j = c("tot", SENKE_KEYS), align = "center", part = "all")
   ft <- flextable::align(ft, j = "eg", align = "left", part = "all")
   ft <- flextable::align(ft, i = 2, align = "center", part = "header")
   ft <- flextable::align(ft, i = 1, align = "left",   part = "header")
@@ -1331,21 +1361,46 @@ senke_ft <- function(res, title, unit) {
   flextable::set_table_properties(ft, layout = "autofit", width = 1)
 }
 
+# The two shaded versions of Section 18. Defined once, in one place, so the
+# pair cannot drift apart: `tag` prefixes the .docx filename (otherwise the two
+# versions would overwrite each other's downloads), `head` leads the section
+# heading, `title` leads the table's own title line, `note` is the one-line
+# explanation printed under the heading.
+SENKE_VERSIONS <- list(
+  v1 = list(tag = "v1_", head = "Version 1 — ", title = "VERSION 1 · ",
+            shade = "diag",
+            note = paste("*Version 1: light green where the dose the equation prescribes is the",
+                         "dose measured GFR dictates. Every other cell is left white.*")),
+  v2 = list(tag = "v2_", head = "Version 2 — ", title = "VERSION 2 · ",
+            shade = "all",
+            note = paste("*Version 2: light green on the diagonal, light red above and to the",
+                         "right (the equation would give more drug than measured GFR allows),",
+                         "light blue below and to the left (less).*"))
+)
+
 # One cross-tab per equation for one scale. Call inside a results='asis' chunk.
-emit_senke <- function(scale, scale_label) {
-  cat("\n\n## ", scale_label, "\n\n", sep = "")
+# `v` is one element of SENKE_VERSIONS, or NULL for the plain unshaded table.
+# The version name leads the scale heading rather than sitting on a heading of
+# its own, which keeps the per-equation headings at level 3 and therefore in
+# the table of contents (toc-depth is 3).
+emit_senke <- function(scale, scale_label, v = NULL, lvl = 2) {
+  if (is.null(v)) v <- list(tag = "", head = "", title = "", shade = "none", note = NULL)
+  cat("\n\n", strrep("#", lvl), " ", v$head, scale_label, "\n\n", sep = "")
+  if (!is.null(v$note)) cat(v$note, "\n\n", sep = "")
   for (eq in reg$equation) {
     r   <- reg[reg$equation == eq, ]
     res <- senke_tab(eq, scale)
-    ft  <- senke_ft(res, paste0("CISPLATIN · ", r$type, " · ", r$label),
-                    if (scale == "index") "(mL/min/1.73 m²)" else "(mL/min)")
-    save_ft_docx(ft, paste0("senke_", scale, "_", eq))
-    cat("\n\n### ", r$type, " — ", r$label, "\n\n", sep = "")
+    ft  <- senke_ft(res, paste0(v$title, "CISPLATIN · ", r$type, " · ", r$label),
+                    if (scale == "index") "(mL/min/1.73 m²)" else "(mL/min)",
+                    shade = v$shade)
+    fn  <- paste0("senke_", v$tag, scale, "_", eq)
+    save_ft_docx(ft, fn)
+    cat("\n\n", strrep("#", lvl + 1), " ", r$type, " — ", r$label, "\n\n", sep = "")
     cat(flextable::flextable_to_rmd(ft)); cat("\n\n")
     cat(sprintf(paste0(
       "N = %s with both GFRs · **concordant %.1f%%** · overdosed %.1f%% · ",
-      "underdosed %.1f%% · [\U0001F4C4 Word](../tables/heatmap/senke_%s_%s.docx)\n\n"),
-      format(res$total, big.mark = ","), res$conc, res$over, res$under, scale, eq))
+      "underdosed %.1f%% · [\U0001F4C4 Word](../tables/heatmap/%s.docx)\n\n"),
+      format(res$total, big.mark = ","), res$conc, res$over, res$under, fn))
   }
 }
 
@@ -2595,20 +2650,31 @@ Cisplatin is dosed from GFR in four bands:
 | 40 to < 50 | 50 % dose reduction |
 | < 40 | Avoid cisplatin |
 
-Each table below is a cross-tabulation for one equation: **measured GFR runs along the top**,
-**the equation's dose runs down the left**. Cells are *n (column %)*, so each **column** sums to
-100 % and reads downward as "of the patients who truly need this dose, where would the equation
-put them?" Column headers carry the N in that measured-GFR band; the right-hand **Total** column
-is how many patients the equation puts in each band. The diagonal is agreement; everything off it
-is a patient the equation would dose differently from the gold standard.
+Each table below is a cross-tabulation for one equation: the **dose dictated by measured GFR runs
+along the top**, **the dose prescribed by the equation runs down the left**. Cells are
+*n (column %)*, so each **column** sums to 100 % and reads downward as "of the patients who truly
+need this dose, where would the equation put them?" Column headers carry the N in that
+measured-GFR band. The **Total** column sits immediately after the row labels, before the dose
+bands, and is how many patients the equation puts in each band. The diagonal is agreement;
+everything off it is a patient the equation would dose differently from the gold standard.
 
 Both axes run most drug first, so which side of the diagonal a cell sits on says which way the
 error goes:
 
-- **Above the diagonal** — the equation gives **more** drug than measured GFR allows (overdose).
-- **Below the diagonal** — the equation gives **less** drug than measured GFR allows (underdose).
+- **Above the diagonal and to the right** — the equation gives **more** drug than measured GFR
+  allows (overdose).
+- **Below the diagonal and to the left** — the equation gives **less** drug than measured GFR
+  allows (underdose).
 
-The tables are plain black on white. All eight equations are shown, on both scales.
+The same sixteen tables are given twice, shaded two different ways:
+
+- **Version 1** — light green on the diagonal only, so agreement is what the eye finds first and
+  the errors are left for the reader to pick out.
+- **Version 2** — light green on the diagonal, light red above and to the right (overdoses),
+  light blue below and to the left (underdoses), so every cell is coloured by what it means.
+
+The Total column and the Total row stay unshaded in both: they are margins, neither agreement nor
+error. All eight equations appear in each version, on both GFR scales.
 
 ::: {.callout-note}
 ## One boundary made explicit
@@ -2620,19 +2686,31 @@ already uses, so Section 18 and Section 15 cannot disagree.
 :::
 
 The same four bands are drawn as Sankey diagrams in
-**[Section 19](#sankey-diagrams)** — the cross-tabs below give the exact row percentages,
+**[Section 19](#sankey-diagrams)** — the cross-tabs below give the exact column percentages,
 the Sankeys show the movement.
 
 ```{r}
-#| label: senke-nonindex
+#| label: senke-v1-nonindex
 #| results: asis
-emit_senke("nonindex", "BSA-adjusted — absolute GFR (mL/min)")
+emit_senke("nonindex", "BSA-adjusted — absolute GFR (mL/min)", SENKE_VERSIONS$v1)
 ```
 
 ```{r}
-#| label: senke-index
+#| label: senke-v1-index
 #| results: asis
-emit_senke("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)")
+emit_senke("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)", SENKE_VERSIONS$v1)
+```
+
+```{r}
+#| label: senke-v2-nonindex
+#| results: asis
+emit_senke("nonindex", "BSA-adjusted — absolute GFR (mL/min)", SENKE_VERSIONS$v2)
+```
+
+```{r}
+#| label: senke-v2-index
+#| results: asis
+emit_senke("index", "Not BSA-adjusted — indexed GFR (mL/min/1.73 m²)", SENKE_VERSIONS$v2)
 ```
 
 # 19 Sankey diagrams
