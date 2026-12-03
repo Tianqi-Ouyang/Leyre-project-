@@ -1368,7 +1368,7 @@ senke_tab <- function(eq, scale, drug, data = dat) {
   # be read without tracing back to which axis is which. Each carries its own
   # n: the row n is how many patients the equation puts in that band, the
   # column n is the denominator of that column's percentages.
-  disp <- tibble::tibble(eg = sprintf("%s\n(eGFR %s) n=%s", d$band, d$thr,
+  disp <- tibble::tibble(eg = sprintf("%s\n(eGFR %s) (n=%s)", d$band, d$thr,
                                       format(nro, big.mark = ",", trim = TRUE)))
   for (j in seq_along(d$levels))
     disp[[keys[j]]] <- ifelse(is.na(pct[, j]), "—",
@@ -1393,7 +1393,7 @@ senke_ft <- function(res, title, unit, shade = c("none", "diag", "all")) {
   ft <- flextable::flextable(res$disp, col_keys = c("eg", keys))
   ft <- flextable::set_header_labels(ft, values = c(
     list(eg = paste0("Dose prescribed by estimated GFR ", unit)),
-    stats::setNames(as.list(sprintf("%s\n(mGFR %s) n=%s", d$band, d$thr,
+    stats::setNames(as.list(sprintf("%s\n(mGFR %s) (n=%s)", d$band, d$thr,
         format(res$nco, big.mark = ",", trim = TRUE))), keys)))
   ft <- flextable::add_header_row(ft, top = TRUE,
          values = c("", paste0("Dose dictated by measured GFR ", unit,
@@ -2716,7 +2716,7 @@ instead of measured GFR, how often would the patient land in a different band?
 
 Each table is **one drug × one equation × one GFR scale**. The **dose dictated by measured GFR
 runs along the top**; the **dose prescribed by estimated GFR runs down the left**. Both axes carry
-their own threshold and their own n, `(mGFR …) n=` across the top and `(eGFR …) n=` down the
+their own threshold and their own n, `(mGFR …) (n=)` across the top and `(eGFR …) (n=)` down the
 side, so a cell can be read without tracing back to which axis is which. The column n is the
 denominator of that column's percentages; the row n is how many patients the equation puts in that
 band. Cells are *n (column %)*, so each **column** sums to
