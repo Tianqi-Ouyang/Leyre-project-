@@ -1351,7 +1351,7 @@ SENKE_UNDER <- "#C4DAF8"   # equation doses lower
 senke_lab <- function(band, thr, n, side) {
   nb <- function(x) gsub(" ", "\u00a0", x)
   paste0(nb(band), "\n", nb(sprintf("(%s %s)", side, thr)), "\n",
-         nb(sprintf("(n=%s)", format(n, big.mark = ",", trim = TRUE))))
+         nb(sprintf("n=%s", format(n, big.mark = ",", trim = TRUE))))
 }
 
 senke_tab <- function(eq, scale, drug, data = dat) {
@@ -1400,7 +1400,7 @@ senke_ft <- function(res, title, unit, shade = c("none", "diag", "all")) {
   nb   <- length(d$levels)
   ft <- flextable::flextable(res$disp, col_keys = c("eg", keys))
   ft <- flextable::set_header_labels(ft, values = c(
-    list(eg = paste0("Dose prescribed by estimated GFR ", unit)),
+    list(eg = paste0("Dose prescribed by\nestimated GFR ", unit)),
     stats::setNames(as.list(senke_lab(d$band, d$thr, res$nco, "mGFR")), keys)))
   ft <- flextable::add_header_row(ft, top = TRUE,
          values = c("", paste0("Dose dictated by measured GFR ", unit,
@@ -1470,6 +1470,126 @@ emit_senke <- function(scale, drug, v, lvl = 4) {
 # Every drug on both scales for one version. Drug headings sit at `lvl_drug`
 # (3 by default, so they reach the sidebar at toc-depth 3); the scale and
 # equation headings go below it and stay out of the sidebar.
+# ===== SENKE - combined tables ============================================
+# Two related equations stacked in one table, separated by a black rule, in
+# the two pairs the manuscript asks for. The column n is the count in each
+# measured-GFR band, which depends on mGFR alone and so is the same for both
+# equations in a pair; senke_combi_ft() stops if that ever stops holding.
+SENKE_COMBI <- list(
+  list(id = "ckdepi", title = "CKD-EPI 2021",
+       eqs = c(CKDEPIcr21    = "CKD-EPI-2021 creatinine",
+               CKDEPIcrcys21 = "CKD-EPI-2021 creatinine-cystatin")),
+  list(id = "ekfc",   title = "EKFC",
+       eqs = c(EKFCcr    = "EKFC creatinine",
+               EKFCcrcys = "EKFC creatinine-cystatin"))
+)
+
+senke_combi_ft <- function(drug, scale, pair, shade, unit, title) {
+  d    <- SENKE_DRUGS[[drug]]
+  nb   <- length(d$levels)
+  eqs  <- pair$eqs
+  res  <- lapply(names(eqs), function(e) senke_tab(e, scale, drug))
+  nco  <- res[[1]]$nco
+  if (!all(vapply(res, function(r) isTRUE(all.equal(r$nco, nco)), TRUE)))
+    stop("combined table: the stacked equations do not share a column n",
+         call. = FALSE)
+  keys <- res[[1]]$keys
+  blk  <- officer::fp_border(color = "black", width = 1.5)
+
+  # body = [equation-name row, that equation's band rows] for each equation
+  parts <- lapply(seq_along(res), function(k) {
+    dd  <- res[[k]]$disp
+    hdr <- dd[1, ]
+    for (nm in names(hdr)) hdr[[nm]] <- ""
+    hdr$eg <- paste0(unname(eqs)[k], " ", unit)
+    dplyr::bind_rows(hdr, dd)
+  })
+  disp  <- dplyr::bind_rows(parts)
+  hrows <- (seq_along(res) - 1) * (nb + 1) + 1      # the equation-name rows
+
+  ft <- flextable::flextable(disp, col_keys = c("eg", keys))
+  ft <- flextable::set_header_labels(ft, values = c(
+    list(eg = paste0("Dose prescribed by\nestimated GFR ", unit)),
+    stats::setNames(as.list(senke_lab(d$band, d$thr, nco, "mGFR")), keys)))
+  ft <- flextable::add_header_row(ft, top = TRUE,
+         values = c("", paste0("Dose dictated by measured GFR ", unit,
+                               " — n (column %)")),
+         colwidths = c(1, nb))
+  ft <- flextable::add_header_row(ft, top = TRUE, values = title,
+                                  colwidths = nb + 1)
+  if (shade != "none") {
+    for (k in seq_along(res)) {
+      off <- (k - 1) * (nb + 1) + 1                 # skip that block's name row
+      for (i in seq_len(nb)) for (j in seq_len(nb)) {
+        col <- if (i == j)              SENKE_DIAG
+               else if (shade != "all") NA_character_
+               else if (i <  j)         SENKE_OVER
+               else                     SENKE_UNDER
+        if (!is.na(col))
+          ft <- flextable::bg(ft, i = off + i, j = keys[j], bg = col,
+                              part = "body")
+      }
+    }
+  }
+  # black rules fence each equation off: one under its name, one closing the
+  # block above it.
+  ft <- flextable::bold(ft, i = hrows, part = "body")
+  # flextable 0.9.7 has no underline(); fp_text_default() keeps every other
+  # text property as the table already has it.
+  ft <- flextable::style(ft, i = hrows, j = "eg", part = "body",
+          pr_t = flextable::fp_text_default(bold = TRUE, underlined = TRUE))
+  for (r in hrows)     ft <- flextable::hline(ft, i = r, border = blk, part = "body")
+  for (r in hrows[-1]) ft <- flextable::hline(ft, i = r - 1, border = blk, part = "body")
+  ft <- flextable::bold(ft, j = "eg", part = "body")
+  ft <- flextable::align(ft, j = keys, align = "center", part = "all")
+  ft <- flextable::align(ft, j = "eg", align = "left", part = "all")
+  ft <- flextable::align(ft, i = 2, align = "center", part = "header")
+  ft <- flextable::align(ft, i = 1, align = "left",   part = "header")
+  ft <- flextable::bold(ft, part = "header")
+  ft <- flextable::hline_bottom(ft, border = blk, part = "header")
+  ft <- flextable::fontsize(ft, size = 9, part = "all")
+  ft <- flextable::fontsize(ft, i = 1, size = 11, part = "header")
+  ft <- flextable::line_spacing(ft, space = 1.4, part = "header")
+  attr(ft, "senke_res") <- res
+  flextable::set_table_properties(ft, layout = "autofit", width = 1)
+}
+
+SENKE_COMBI_VERSIONS <- list(
+  c1 = list(tag = "c1_", shade = "diag",
+            note = paste("*Each table stacks two equations, a black rule between them. Light green",
+                         "where the dose the equation prescribes is the dose measured GFR dictates;",
+                         "every other cell is left white.*")),
+  c2 = list(tag = "c2_", shade = "all",
+            note = paste("*Each table stacks two equations, a black rule between them. Light green on",
+                         "the diagonal, light red above and to the right (the equation would give more",
+                         "drug than measured GFR allows), light blue below and to the left (less).*"))
+)
+
+emit_senke_combined <- function(v, lvl_drug = 3) {
+  cat("\n\n", v$note, "\n\n", sep = "")
+  for (d in SENKE_DRUGS) {
+    cat("\n\n", strrep("#", lvl_drug), " ", d$lab, "\n\n", sep = "")
+    for (sc in SENKE_SCALES) {
+      cat("\n\n", strrep("#", lvl_drug + 1), " ", sc$lab, "\n\n", sep = "")
+      for (pr in SENKE_COMBI) {
+        ft  <- senke_combi_ft(d$id, sc$id, pr, v$shade, sc$unit,
+                              paste0(toupper(d$lab), " · ", pr$title))
+        res <- attr(ft, "senke_res")
+        fn  <- paste0("senke_", v$tag, d$id, "_", sc$id, "_", pr$id)
+        save_ft_docx(ft, fn)
+        cat(flextable::flextable_to_rmd(ft)); cat("\n\n")
+        cat(paste0(
+          paste(mapply(function(nm, r) sprintf(
+                  "%s: **concordant %.1f%%** · overdosed %.1f%% · underdosed %.1f%%",
+                  nm, r$conc, r$over, r$under),
+                unname(pr$eqs), res), collapse = " · "),
+          sprintf(" · N = %s each · [\U0001F4C4 Word](../tables/heatmap/%s.docx)\n\n",
+                  format(res[[1]]$total, big.mark = ","), fn)))
+      }
+    }
+  }
+}
+
 emit_senke_version <- function(v, lvl_drug = 3) {
   cat("\n\n", v$note, "\n\n", sep = "")
   for (d in SENKE_DRUGS) {
@@ -2723,7 +2843,7 @@ instead of measured GFR, how often would the patient land in a different band?
 
 Each table is **one drug × one equation × one GFR scale**. The **dose dictated by measured GFR
 runs along the top**; the **dose prescribed by estimated GFR runs down the left**. Both axes carry
-their own threshold and their own n, `(mGFR …)` `(n=)` across the top and `(eGFR …)` `(n=)` down the
+their own threshold and their own n, `(mGFR …)` `n=` across the top and `(eGFR …)` `n=` down the
 side, so a cell can be read without tracing back to which axis is which. The column n is the
 denominator of that column's percentages; the row n is how many patients the equation puts in that
 band. Cells are *n (column %)*, so each **column** sums to
@@ -2773,11 +2893,26 @@ already uses. The other drugs' edges are exactly as `dose_tier_final()` sets the
 fails if the labels below ever stop matching that function.
 :::
 
-Eight drugs × eight equations × two GFR scales, given twice:
+Four versions. The first two give eight drugs × eight equations × two GFR scales, one table per
+equation:
 
 - **Version 1** — light green on the diagonal only, so agreement is what the eye finds first.
 - **Version 2** — light green on the diagonal, light red above and to the right (overdoses), light
   blue below and to the left (underdoses), so every cell is coloured by what it means.
+
+The last two are the same numbers in the manuscript's stacked layout: two equations in one table,
+one above the other, with a black rule between them. Each drug and scale gets two such tables,
+CKD-EPI-2021 creatinine over CKD-EPI-2021 creatinine-cystatin, then EKFC creatinine over EKFC
+creatinine-cystatin. Cockcroft-Gault, the two cystatin-only equations and the 4-marker panel are
+not in this layout; they are in Versions 1 and 2 above.
+
+- **Combined version 1** — stacked, shaded like Version 1.
+- **Combined version 2** — stacked, shaded like Version 2.
+
+The stacked pair shares one set of column headers. That is sound here because the column n counts
+patients by measured GFR alone, which does not depend on the equation, and because no patient is
+missing any eGFR: every equation is computed on the same 1,200. The render stops if either ever
+stops being true.
 
 Cisplatin's bands are also drawn as Sankey diagrams in **[Section 19](#sankey-diagrams)** — the
 cross-tabs give the exact column percentages, the Sankeys show the movement.
@@ -2796,6 +2931,22 @@ emit_senke_version(SENKE_VERSIONS$v1)
 #| label: senke-v2
 #| results: asis
 emit_senke_version(SENKE_VERSIONS$v2)
+```
+
+## Combined version 1
+
+```{r}
+#| label: senke-c1
+#| results: asis
+emit_senke_combined(SENKE_COMBI_VERSIONS$c1)
+```
+
+## Combined version 2
+
+```{r}
+#| label: senke-c2
+#| results: asis
+emit_senke_combined(SENKE_COMBI_VERSIONS$c2)
 ```
 
 # 19 Sankey diagrams
