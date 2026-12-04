@@ -1531,13 +1531,9 @@ senke_combi_ft <- function(drug, scale, pair, shade, unit, title) {
       }
     }
   }
-  # black rules fence each equation off: one under its name, one closing the
-  # block above it.
+  # Equation names are bold, not underlined: the black rules already fence
+  # each equation off, one under its name and one closing the block above it.
   ft <- flextable::bold(ft, i = hrows, part = "body")
-  # flextable 0.9.7 has no underline(); fp_text_default() keeps every other
-  # text property as the table already has it.
-  ft <- flextable::style(ft, i = hrows, j = "eg", part = "body",
-          pr_t = flextable::fp_text_default(bold = TRUE, underlined = TRUE))
   for (r in hrows)     ft <- flextable::hline(ft, i = r, border = blk, part = "body")
   for (r in hrows[-1]) ft <- flextable::hline(ft, i = r - 1, border = blk, part = "body")
   ft <- flextable::bold(ft, j = "eg", part = "body")
